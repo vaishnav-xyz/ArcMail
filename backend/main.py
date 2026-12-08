@@ -65,7 +65,8 @@ def _api_error(code: str, message: str, status: int, details: Optional[dict] = N
 async def rate_limit_middleware(request: Request, call_next):
     path = request.url.path
     if path.startswith("/api/v1") and not path.endswith("/health"):
-        client_ip = request.client.host if request.client else "127.0.0.1"
+        forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+        client_ip = forwarded or (request.client.host if request.client else "127.0.0.1")
         now = time.time()
         bucket = _rate_buckets[client_ip]
         while bucket and now - bucket[0] > RATE_LIMIT_WINDOW:

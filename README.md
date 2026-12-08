@@ -81,6 +81,13 @@ Open `http://localhost:5173/` (Vite proxies `/api/*` to `http://127.0.0.1:8000`)
 docker compose up -d --build
 ```
 
+### Deploy on Render
+
+1. Push or connect the `vaishnav-xyz/ArcMail` repository on [Render](https://render.com).
+2. Choose **New → Blueprint** (uses `render.yaml` automatically) or **New → Web Service** with **Runtime: Docker** and **Health Check Path: `/api/v1/health`**.
+3. Render automatically injects `$PORT`; `Dockerfile` binds `uvicorn` to `0.0.0.0:${PORT:-8000}`.
+4. Optional: Add `arcmail.vaishnav.fun` under **Settings → Custom Domains** and point your DNS `CNAME` record to your Render service URL.
+
 ## API Overview
 
 | Method | Endpoint | Description |

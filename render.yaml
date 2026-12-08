@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: arcmail
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/v1/health
+    autoDeploy: true
