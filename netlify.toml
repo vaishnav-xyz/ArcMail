@@ -5,7 +5,7 @@
 
 [[redirects]]
   from = "/api/*"
-  to = "https://arcmail.onrender.com/api/:splat"
+  to = "https://arcmail-12d0.onrender.com/api/:splat"
   status = 200
   force = true
 
