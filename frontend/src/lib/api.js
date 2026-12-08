@@ -1,6 +1,9 @@
+const API_BASE = (import.meta.env.VITE_API_BASE || "").replace(/\/$/, "");
+
 export async function apiRequest(path, options = {}) {
   const startedAt = performance.now();
-  const res = await fetch(path, {
+  const url = path.startsWith("http") ? path : `${API_BASE}${path}`;
+  const res = await fetch(url, {
     headers: {
       "Content-Type": "application/json",
       ...(options.headers || {}),

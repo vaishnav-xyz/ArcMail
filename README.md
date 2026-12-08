@@ -81,7 +81,17 @@ Open `http://localhost:5173/` (Vite proxies `/api/*` to `http://127.0.0.1:8000`)
 docker compose up -d --build
 ```
 
-### Deploy on Render
+### Deploy on Render + Netlify (Recommended Hybrid)
+
+1. **Backend on Render**:
+   - Connect `vaishnav-xyz/ArcMail` on [Render](https://render.com) using **New → Blueprint** (`render.yaml`) or **Web Service (Docker)** with health check `/api/v1/health`.
+   - Note your live Render URL (for example `https://arcmail.onrender.com`).
+2. **Frontend on Netlify**:
+   - Import `vaishnav-xyz/ArcMail` on [Netlify](https://app.netlify.com) (`netlify.toml` configures `base = "frontend"`, `command = "npm run build"`, `publish = "dist"`, and SPA fallback).
+   - If your Render URL differs from `https://arcmail.onrender.com`, update the `/api/*` target in `netlify.toml` (or set `VITE_API_BASE` in Netlify **Environment variables** to your Render URL).
+   - Add `arcmail.vaishnav.fun` under Netlify **Domain management** and point your DNS `CNAME` to your Netlify site.
+
+### Deploy All-in-One on Render
 
 1. Push or connect the `vaishnav-xyz/ArcMail` repository on [Render](https://render.com).
 2. Choose **New → Blueprint** (uses `render.yaml` automatically) or **New → Web Service** with **Runtime: Docker** and **Health Check Path: `/api/v1/health`**.
