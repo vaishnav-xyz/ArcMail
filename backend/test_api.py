@@ -36,6 +36,18 @@ async def run_custom_domain_tests(client: httpx.AsyncClient):
     assert dup.status_code == 409, dup.text
     assert dup.json()["error"]["code"] == "EMAIL_TAKEN"
 
+    reused = await client.post(
+        "/api/v1/email/generate",
+        json={"username": handle, "domain": "mail.vaishnav.fun", "reuse_if_active": True},
+    )
+    assert reused.status_code == 200, reused.text
+    assert reused.json()["email"] == expected_email
+
+    rand_custom = await client.post("/api/v1/email/generate", json={"options": ["custom_24h"]})
+    assert rand_custom.status_code == 200
+    assert rand_custom.json()["email"].count("-") >= 2
+    await client.delete(f"/api/v1/email/{rand_custom.json()['email']}")
+
     bad_handle = await client.post(
         "/api/v1/email/generate",
         json={"username": "postmaster", "domain": "mail.vaishnav.fun"},
@@ -166,6 +178,16 @@ async def run_custom_domain_tests(client: httpx.AsyncClient):
     detail = await client.get(f"/api/v1/email/{expected_email}/messages/{msg_id}")
     assert detail.status_code == 200
     assert detail.json()["message"]["otp_code"] in {"739204", "918273", "654321"}
+
+    clear_only = await client.delete(f"/api/v1/email/{expected_email}?messages_only=true")
+    assert clear_only.status_code == 200
+    assert clear_only.json()["deleted"] is False
+    assert clear_only.json()["cleared_messages"] == 3
+
+    after_clear = await client.get(f"/api/v1/email/{expected_email}/messages")
+    assert after_clear.status_code == 200
+    assert after_clear.json()["count"] == 0
+    assert after_clear.json()["expires_at"]
 
     burned = await client.delete(f"/api/v1/email/{expected_email}")
     assert burned.status_code == 200

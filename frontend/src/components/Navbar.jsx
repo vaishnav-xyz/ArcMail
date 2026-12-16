@@ -58,6 +58,14 @@ export default function Navbar({ currentPath, onNavigate }) {
               );
             })}
           </div>
+
+          <button
+            type="button"
+            onClick={() => onNavigate("/?open=inbox")}
+            className="ml-1 hidden items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 text-xs font-semibold text-[#07090D] shadow-[0_0_18px_-4px_rgba(56,189,248,0.55)] transition hover:bg-zinc-100 sm:inline-flex"
+          >
+            Open inbox
+          </button>
         </nav>
       </div>
     </header>

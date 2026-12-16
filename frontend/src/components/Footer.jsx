@@ -27,6 +27,15 @@ export default function Footer({ onNavigate }) {
           >
             api playground
           </button>
+          <span className="text-[#F2EEE6]/25">•</span>
+          <a
+            href="https://github.com/vaishnav-xyz/ArcMail"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="border-b border-transparent py-0.5 text-[#F2EEE6]/75 transition-colors duration-200 hover:border-[#0EA5E9] hover:text-[#0EA5E9]"
+          >
+            github
+          </a>
         </div>
 
         <button

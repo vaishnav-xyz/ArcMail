@@ -377,6 +377,16 @@ class MailboxStore:
             "html_body": row["html_body"],
         }
 
+    def clear_messages(self, email: str) -> int:
+        key = email.strip().lower()
+        with self._lock:
+            deleted = self._exec(
+                "DELETE FROM custom_messages WHERE recipient_email = ?",
+                (key,),
+                fetch="rowcount",
+            )
+            return int(deleted or 0)
+
     def delete_mailbox(self, email: str) -> bool:
         key = email.strip().lower()
         with self._lock:

@@ -19,6 +19,10 @@ class EmailGenerateRequest(BaseModel):
         default=None,
         description="Target custom domain (e.g. 'mail.vaishnav.fun').",
     )
+    reuse_if_active: bool = Field(
+        default=False,
+        description="If true, return the active custom mailbox when it already exists.",
+    )
 
 
 class EmailInboundRequest(BaseModel):

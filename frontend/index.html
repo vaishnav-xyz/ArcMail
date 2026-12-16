@@ -3,39 +3,41 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>ArcMail — Free Disposable Email &amp; Live Temporary SMS</title>
+    <title>ArcMail — Free 24h Disposable Email &amp; Live Temporary SMS</title>
     <meta
       name="description"
-      content="Spin up a throwaway email address in one click, catch real-time verification OTPs, use live virtual SMS numbers, and automate with a zero-key REST API."
+      content="Create a custom 24-hour disposable email on your own domain or generate an unguessable burner address in one click. Catch OTPs live, use virtual SMS numbers, and automate with an open-source REST API."
     />
     <meta
       name="keywords"
-      content="temporary email, disposable email, burner email, temp mail, temp sms, virtual phone number, otp inbox, arcmail"
+      content="disposable email, temporary email, 24h temp mail, custom domain temp mail, burner email, temp sms, virtual phone number, otp verification api, open source temp mail, arcmail"
     />
-    <meta name="author" content="ArcMail" />
+    <meta name="author" content="Vaishnav" />
     <meta name="robots" content="index, follow" />
     <meta name="theme-color" content="#000000" />
     <link rel="canonical" href="https://arcmail.vaishnav.fun/" />
     <link rel="manifest" href="/site.webmanifest" />
 
     <meta property="og:type" content="website" />
+    <meta property="og:locale" content="en_US" />
     <meta property="og:site_name" content="ArcMail" />
     <meta property="og:url" content="https://arcmail.vaishnav.fun/" />
-    <meta property="og:title" content="ArcMail — Free Disposable Email &amp; Live Temporary SMS" />
+    <meta property="og:title" content="ArcMail — Free 24h Disposable Email &amp; Live Temporary SMS" />
     <meta
       property="og:description"
-      content="Instant throwaway inboxes, automatic OTP detection, live virtual SMS numbers across the UK, Finland, and Netherlands, plus a zero-key REST API."
+      content="Custom 24-hour disposable mailboxes, automatic OTP extraction, live virtual SMS numbers across the UK, Finland, and Netherlands, plus an open-source zero-key REST API."
     />
     <meta property="og:image" content="https://arcmail.vaishnav.fun/og-image.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="ArcMail — Instant Disposable Inbox & Live Virtual SMS" />
+    <meta property="og:image:alt" content="ArcMail — Instant 24h Disposable Inbox & Live Virtual SMS" />
 
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="ArcMail — Free Disposable Email &amp; Live Temporary SMS" />
+    <meta name="twitter:url" content="https://arcmail.vaishnav.fun/" />
+    <meta name="twitter:title" content="ArcMail — Free 24h Disposable Email &amp; Live Temporary SMS" />
     <meta
       name="twitter:description"
-      content="Instant throwaway inboxes, automatic OTP detection, live virtual SMS numbers, and a zero-key REST API."
+      content="Custom 24h disposable inboxes, automatic OTP detection, live virtual SMS numbers, and an open-source zero-key REST API."
     />
     <meta name="twitter:image" content="https://arcmail.vaishnav.fun/og-image.png" />
 
@@ -53,17 +55,68 @@
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
-        "@type": "WebApplication",
-        "name": "ArcMail",
-        "url": "https://arcmail.vaishnav.fun/",
-        "applicationCategory": "UtilitiesApplication",
-        "operatingSystem": "Web",
-        "description": "Free disposable email inbox, live temporary SMS routing, and open-access REST API for OTP verification testing.",
-        "offers": {
-          "@type": "Offer",
-          "price": "0",
-          "priceCurrency": "USD"
-        }
+        "@graph": [
+          {
+            "@type": "WebApplication",
+            "name": "ArcMail",
+            "url": "https://arcmail.vaishnav.fun/",
+            "applicationCategory": "UtilitiesApplication",
+            "operatingSystem": "Web",
+            "isAccessibleForFree": true,
+            "license": "https://opensource.org/licenses/MIT",
+            "codeRepository": "https://github.com/vaishnav-xyz/ArcMail",
+            "sameAs": [
+              "https://github.com/vaishnav-xyz/ArcMail"
+            ],
+            "author": {
+              "@type": "Person",
+              "name": "Vaishnav",
+              "url": "https://github.com/vaishnav-xyz"
+            },
+            "featureList": [
+              "Custom 24-hour disposable domain mailboxes",
+              "Unguessable random burner email addresses",
+              "Automatic OTP verification code extraction",
+              "Live virtual SMS verification numbers",
+              "Open-access REST API with zero API key required"
+            ],
+            "description": "Free open-source 24-hour disposable email inbox, live temporary SMS routing, and zero-key REST API for OTP verification testing.",
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD"
+            }
+          },
+          {
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "How long does an ArcMail inbox stay active?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Every custom-domain mailbox stays open for 24 hours (86,400 seconds). Once the countdown hits zero, the address and all stored messages are automatically deleted."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Can anyone read my custom address?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Custom handles can be opened by anyone who types that exact name. Generate a random address whenever you need an unguessable private disposable mailbox."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Is an account or API key required?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "No signup or key is required. Open an inbox directly in the UI or call the REST API right away."
+                }
+              }
+            ]
+          }
+        ]
       }
     </script>
   </head>

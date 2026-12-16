@@ -159,6 +159,20 @@ def _random_handle(length: int = 8) -> str:
     return "".join(secrets.choice(alphabet) for _ in range(length))
 
 
+def _random_pronounceable_handle() -> str:
+    consonants = "bcdfghjklmnpqrstvwxz"
+    vowels = "aeiou"
+
+    def word() -> str:
+        return "".join(
+            secrets.choice(consonants if i % 2 == 0 else vowels)
+            for i in range(6)
+        )
+
+    digits = f"{secrets.randbelow(1000000):06d}"
+    return f"{word()}-{word()}-{digits}"
+
+
 def _extract_email_address(raw_value: Optional[str]) -> str:
     if not raw_value:
         return ""
@@ -385,6 +399,7 @@ class EmailService:
         self,
         username: Optional[str] = None,
         domain: Optional[str] = None,
+        reuse_if_active: bool = False,
     ) -> Dict[str, Any]:
         target_domain = (domain or self.custom_domains[0]).strip().lstrip("@").lower()
         if target_domain not in self.custom_domains:
@@ -403,11 +418,11 @@ class EmailService:
                 local_part=handle,
                 domain=target_domain,
                 ttl_seconds=self.custom_ttl_seconds,
-                allow_existing=False,
+                allow_existing=reuse_if_active,
             )
         else:
             for _ in range(5):
-                handle = f"arc{_random_handle(7)}"
+                handle = _random_pronounceable_handle()
                 address = f"{handle}@{target_domain}"
                 try:
                     box = self.store.create_mailbox(
@@ -421,7 +436,7 @@ class EmailService:
                 except MailboxConflictError:
                     continue
             else:
-                handle = f"arc{_random_handle(10)}"
+                handle = f"{_random_pronounceable_handle()}-{_random_handle(4)}"
                 address = f"{handle}@{target_domain}"
                 box = self.store.ensure_mailbox(
                     email=address,
@@ -446,9 +461,14 @@ class EmailService:
         options: Optional[List[str]] = None,
         username: Optional[str] = None,
         domain: Optional[str] = None,
+        reuse_if_active: bool = False,
     ) -> Dict[str, Any]:
         if (username is not None and username.strip() != "") or domain:
-            return self.create_custom_mailbox(username=username, domain=domain)
+            return self.create_custom_mailbox(
+                username=username,
+                domain=domain,
+                reuse_if_active=reuse_if_active,
+            )
 
         modes = self._resolve_modes(custom_domain, options)
         chosen_mode = random.choice(modes)
@@ -783,6 +803,16 @@ class EmailService:
             **record,
             "expires_at": _iso_from_ts(float(box["expires_at"])),
         }
+
+    def clear_mailbox_messages(self, email: str) -> int:
+        if self.is_custom_domain_address(email):
+            return self.store.clear_messages(email)
+        box = self._mailboxes.get(email.strip().lower())
+        if not box:
+            return 0
+        count = len(box.get("local_messages", []))
+        box["local_messages"] = []
+        return count
 
     def delete_mailbox(self, email: str) -> bool:
         if self.is_custom_domain_address(email):

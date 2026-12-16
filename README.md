@@ -1,15 +1,38 @@
+<div align="center">
+
 # ArcMail
 
-Disposable email inbox, virtual SMS routing, and open-access REST API powered by **FastAPI** and **React + Vite + Tailwind CSS**.
+**Open-Source 24h Custom Domain Disposable Email, Live Virtual SMS & Zero-Key OTP REST API**
 
-Live URL: `https://arcmail.vaishnav.fun`
+[![Live Demo](https://img.shields.io/badge/Live-arcmail.vaishnav.fun-2EE59D?style=for-the-badge&logo=netlify&logoColor=white)](https://arcmail.vaishnav.fun)
+[![License: MIT](https://img.shields.io/badge/License-MIT-38BDF8?style=for-the-badge)](LICENSE)
+[![FastAPI](https://img.shields.io/badge/Backend-FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)](backend/main.py)
+[![React](https://img.shields.io/badge/Frontend-React%20%2B%20Vite-61DAFB?style=for-the-badge&logo=react&logoColor=black)](frontend/src/App.jsx)
+[![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?style=for-the-badge&logo=docker&logoColor=white)](Dockerfile)
 
-## Features
+<img src="frontend/public/og-image.png" alt="ArcMail — Instant 24h Disposable Inbox and Live Virtual SMS" width="760" />
 
-- **Custom 24h Domain Inbox (`/`)**: Create custom usernames or random addresses on your own subdomain (e.g. `alex@mail.vaishnav.fun`) with automatic 24-hour expiration (`86400s`), SQLite/PostgreSQL storage, live TTL countdown, and Cloudflare Email Worker inbound routing.
-- **Disposable Relay Providers (`/`)**: Built-in fallback relays backed by **Mail.tm** (`@euploading.com`) and **GuerrillaMail** (`@sharklasers.com`, `@guerrillamailblock.com`, `@grr.la`, `@pokemail.net`), with provider filtering, local mailbox history, automatic OTP extraction, sandboxed HTML / Plain-Text preview (`Dark` and `Paper` themes), early burn, and a local OTP test trigger.
-- **Virtual SMS Numbers (`/sms`)**: Active public lines across the **United Kingdom (`+44`)**, **Finland (`+358`)**, and **Netherlands (`+31`)** via AnonymSMS, auto-polling every 15s with OTP parsing and local simulation support.
-- **API Reference & Playground (`/api-docs`)**: Zero-key REST API under `/api/v1/*`, live interactive tester, synced `cURL` / `JavaScript` / `Python` / `Node` snippets, standardized error codes, and IP rate limiting (`60 requests / 60s`).
+[Live App](https://arcmail.vaishnav.fun) • [API Playground](https://arcmail.vaishnav.fun/api-docs) • [Virtual SMS](https://arcmail.vaishnav.fun/sms) • [Report Bug](https://github.com/vaishnav-xyz/ArcMail/issues)
+
+</div>
+
+---
+
+## Overview
+
+**ArcMail** is a self-hostable temporary email and virtual SMS verification platform powered by **FastAPI**, **React + Tailwind CSS**, and **SQLite / PostgreSQL**. Create custom usernames or unguessable random burner addresses on your own domain with automatic 24-hour expiration, catch verification OTPs in real time, and automate flows through a zero-key REST API.
+
+## Key Features
+
+- **Custom 24h Domain Mailboxes (`/`, `/inbox/:email`)**: Claim custom handles (e.g. `alex@mail.vaishnav.fun`) or generate pronounceable two-word-6-digit random addresses (`kavelo-miratu-482910@mail.vaishnav.fun`) with live `24h` TTL countdown, unread badge, early **Burn**, and automatic database cleanup.
+- **Zero-Cost Custom Domain Inbound Webhooks (`POST /api/v1/email/inbound`)**:
+  - **Resend Inbound** (`email.received` + Svix HMAC-SHA256 verification)
+  - **Cloudflare Email Routing Worker** ([`cloudflare/email-worker.js`](cloudflare/email-worker.js))
+  - **ForwardEmail / Raw MIME RFC 5322** JSON webhooks (`X-ArcMail-Secret` / `X-Webhook-Signature`)
+- **Multi-Provider Fallback Relays**: Built-in support for **Mail.tm** (`@euploading.com`) and **GuerrillaMail** (`@sharklasers.com`, `@guerrillamailblock.com`, `@grr.la`, `@pokemail.net`).
+- **Live Virtual SMS Numbers (`/sms`)**: Real public SMS verification lines across the **UK (`+44`)**, **Finland (`+358`)**, and **Netherlands (`+31`)** with 15s auto-polling and OTP extraction.
+- **OTP Extraction & Sandboxed HTML Viewer**: Automatically extracts 4–8 digit verification codes and renders sanitized HTML (`Dark` / `Paper` themes) inside an isolated `<iframe sandbox="" />`.
+- **Resilient Storage ([`backend/storage.py`](backend/storage.py))**: Uses SQLite by default with zero setup, automatically switches to PostgreSQL when `DATABASE_URL` is configured (forcing IPv4 resolution when available), and safely falls back to SQLite if Postgres is unreachable.
 
 ## Project Structure
 
@@ -17,51 +40,42 @@ Live URL: `https://arcmail.vaishnav.fun`
 ArcMail/
 ├── backend/
 │   ├── services/
-│   │   ├── email_service.py    # Mail.tm, GuerrillaMail, OTP extraction & HTML sanitization
+│   │   ├── email_service.py    # Custom 24h domain, MIME parsing, Mail.tm, GuerrillaMail, OTPs
 │   │   └── sms_service.py      # Live public SMS pool validation & message parsing
-│   ├── main.py                 # FastAPI app, rate-limiting middleware, SPA static serving
+│   ├── main.py                 # FastAPI app, rate-limit middleware, inbound webhook, SPA host
 │   ├── models.py               # Pydantic request/response schemas
+│   ├── storage.py              # SQLite / PostgreSQL 24h mailbox store with IPv4 & fallback
 │   ├── requirements.txt        # Python dependencies
-│   └── test_api.py             # End-to-end API integration checks
+│   └── test_api.py             # Storage expiry, inbound webhook, and API integration tests
+├── cloudflare/
+│   └── email-worker.js         # Zero-dependency Cloudflare Email Worker forwarder
 ├── frontend/
-│   ├── src/
-│   │   ├── components/         # Navbar, Footer, ArcLogo, CopyChip, OrbitalBackdrop
-│   │   ├── lib/api.js          # Fetch wrapper & relative time helper
-│   │   ├── pages/              # TempMailPage, TempSmsPage, ApiDocsPage
-│   │   ├── App.jsx             # Client-side router & shell
-│   │   ├── index.css           # Tailwind base & surface styles
-│   │   └── main.jsx            # React entrypoint
-│   ├── index.html
-│   ├── package.json
-│   ├── postcss.config.js
-│   ├── tailwind.config.js
-│   └── vite.config.js
-├── Dockerfile
-├── docker-compose.yml
-├── CHANGELOG.md
-├── CODE_OF_CONDUCT.md
-├── CONTRIBUTING.md
-├── LICENSE
-├── README.md
-└── SECURITY.md
+│   ├── public/                 # og-image.png, robots.txt, sitemap.xml, site.webmanifest
+│   └── src/
+│       ├── components/         # Navbar, Footer, NewInboxModal, BurnInboxModal, LandingSections
+│       ├── pages/              # TempMailPage, TempSmsPage, ApiDocsPage
+│       ├── App.jsx             # Client-side router & dynamic SEO tags
+│       └── index.css           # Tailwind base & glass surface tokens
+├── .env.example                # Safe placeholder environment variables template
+├── Dockerfile                  # Multi-stage Node + Python production build
+├── render.yaml                 # Render Blueprint definition
+└── netlify.toml                # Netlify frontend build & /api/* proxy rules
 ```
 
 ## Quick Start
 
-### Single-Server Production Mode
+### 1. Local Production Mode
 
 ```bash
+cp .env.example .env
 pip install -r backend/requirements.txt
-cd frontend
-npm install
-npm run build
-cd ..
+cd frontend && npm install && npm run build && cd ..
 python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```
 
 Open `http://127.0.0.1:8000/`.
 
-### Development Mode (Hot Reload)
+### 2. Development Mode (Hot Reload)
 
 Terminal 1 (FastAPI):
 ```bash
@@ -70,69 +84,61 @@ python -m uvicorn backend.main:app --reload --port 8000
 
 Terminal 2 (Vite dev server):
 ```bash
-cd frontend
-npm run dev
+cd frontend && npm run dev
 ```
 
 Open `http://localhost:5173/` (Vite proxies `/api/*` to `http://127.0.0.1:8000`).
 
-### Docker
+### 3. Docker
 
 ```bash
 docker compose up -d --build
 ```
 
-### Deploy on Render + Netlify (Recommended Hybrid)
+## Environment Variables
 
-1. **Backend on Render**:
-   - Connect `vaishnav-xyz/ArcMail` on [Render](https://render.com) using **New → Blueprint** (`render.yaml`) or **Web Service (Docker)** with health check `/api/v1/health`.
-   - Note your live Render URL (for example `https://arcmail.onrender.com`).
-2. **Frontend on Netlify**:
-   - Import `vaishnav-xyz/ArcMail` on [Netlify](https://app.netlify.com) (`netlify.toml` configures `base = "frontend"`, `command = "npm run build"`, `publish = "dist"`, and SPA fallback).
-   - If your Render URL differs from `https://arcmail.onrender.com`, update the `/api/*` target in `netlify.toml` (or set `VITE_API_BASE` in Netlify **Environment variables** to your Render URL).
-   - Add `arcmail.vaishnav.fun` under Netlify **Domain management** and point your DNS `CNAME` to your Netlify site.
+Copy [`.env.example`](.env.example) and keep real secrets out of Git (only store them in `.env` locally or your host dashboard):
 
-### Deploy All-in-One on Render
+| Variable | Required | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `CUSTOM_MAIL_DOMAINS` | No | `mail.vaishnav.fun` | Comma-separated custom domains/subdomains for 24h inboxes |
+| `CUSTOM_MAIL_TTL_SECONDS` | No | `86400` | Mailbox lifetime in seconds (`86400` = 24 hours) |
+| `RESEND_API_KEY` | For Resend | — | Full-access Resend key (`re_...`) to fetch inbound email bodies |
+| `RESEND_WEBHOOK_SECRET` | For Resend | — | Svix signing secret (`whsec_...`) from Resend Webhooks |
+| `INBOUND_WEBHOOK_SECRET` | Optional | — | Shared secret / HMAC key for Worker or generic webhooks |
+| `DATABASE_URL` | Optional | SQLite | PostgreSQL URI (use IPv4 / Session Pooler URL on Render) |
 
-1. Push or connect the `vaishnav-xyz/ArcMail` repository on [Render](https://render.com).
-2. Choose **New → Blueprint** (uses `render.yaml` automatically) or **New → Web Service** with **Runtime: Docker** and **Health Check Path: `/api/v1/health`**.
-3. Render automatically injects `$PORT`; `Dockerfile` binds `uvicorn` to `0.0.0.0:${PORT:-8000}`.
-4. Optional: Add `arcmail.vaishnav.fun` under **Settings → Custom Domains** and point your DNS `CNAME` record to your Render service URL.
+## Custom Domain Mail Setup (Resend Inbound Free Tier + Render)
 
-### Custom 24h Domain Mail Setup (Resend Inbound Free Tier + Render)
+Use a subdomain such as `mail.vaishnav.fun` so root domain mail (`@vaishnav.fun`) stays untouched.
 
-Use a subdomain such as `mail.vaishnav.fun` so your root domain email (e.g. Hostinger `@vaishnav.fun`) remains untouched.
+1. Create a free account at [Resend](https://resend.com) and add `mail.vaishnav.fun` under **Domains** (verify DNS records in Cloudflare).
+2. Enable **Receiving** on `mail.vaishnav.fun` and add its `MX` record under `mail` in Cloudflare DNS.
+3. Generate a **Full access** API key (`RESEND_API_KEY`) and add a Webhook pointing to `https://arcmail-12d0.onrender.com/api/v1/email/inbound` subscribed to **`email.received`** (`RESEND_WEBHOOK_SECRET`).
+4. Set those environment variables on Render and deploy.
 
-1. **Create a Free Resend Account & Verify `mail.vaishnav.fun`**:
-   - Sign up free at [Resend](https://resend.com) (no credit card required, supports `.fun` domains and catch-all subdomain receiving up to 100 emails/day).
-   - Under **Domains → Add Domain**, enter `mail.vaishnav.fun`, add the DNS records Resend gives you in Cloudflare, and enable **Receiving** (adds one `MX` record on `mail` in Cloudflare).
-   - Create an API key with receiving/read permission (`RESEND_API_KEY`).
-   - Under **Webhooks → Add Webhook**, set Endpoint URL to `https://arcmail-12d0.onrender.com/api/v1/email/inbound` and subscribe to **`email.received`**. Copy the signing secret (`whsec_...`).
-2. **Configure Render Environment Variables**:
-   - `CUSTOM_MAIL_DOMAINS`: `mail.vaishnav.fun`
-   - `CUSTOM_MAIL_TTL_SECONDS`: `86400`
-   - `RESEND_API_KEY`: `re_...` *(used to fetch incoming email HTML/text bodies from `email.received`)*
-   - `RESEND_WEBHOOK_SECRET`: `whsec_...` *(verifies Svix webhook signatures)*
-   - `DATABASE_URL` *(optional)*: PostgreSQL URL (Neon / Supabase / Render Postgres) to persist 24h inboxes across Render redeploys; defaults to SQLite when omitted.
+*(Alternative: [`cloudflare/email-worker.js`](cloudflare/email-worker.js) forwards raw MIME email with `INBOUND_WEBHOOK_SECRET` when routing an apex domain directly in Cloudflare Email Routing.)*
 
-*(Alternative: [`cloudflare/email-worker.js`](cloudflare/email-worker.js) can forward raw MIME email with `INBOUND_WEBHOOK_SECRET` when using Cloudflare Email Routing on an apex domain.)*
+## Deployment (Render + Netlify)
+
+1. **Backend on Render**: Connect `vaishnav-xyz/ArcMail` via **New → Blueprint** (`render.yaml`) or **Web Service (Docker)** with health check `/api/v1/health`.
+2. **Frontend on Netlify**: Import `vaishnav-xyz/ArcMail` ([`netlify.toml`](netlify.toml) sets `base = "frontend"`, `command = "npm run build"`, `publish = "dist"`, and proxies `/api/*` to your Render backend).
 
 ## API Overview
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
 | `GET` | `/api/v1/health` | Health status, custom domains, storage backend, and rate limits |
-| `GET` | `/api/v1/email/options` | Available email provider keys and configured `custom_domains` |
-| `POST` | `/api/v1/email/generate` | Provision a random or custom 24h email (`{ username, domain }`) |
-| `POST` | `/api/v1/email/inbound` | Receive forwarded raw MIME / JSON email from Cloudflare Worker |
+| `GET` | `/api/v1/email/options` | Available provider keys and `custom_domains` |
+| `POST` | `/api/v1/email/generate` | Provision random or custom 24h inbox (`{ username, domain, reuse_if_active }`) |
+| `POST` | `/api/v1/email/inbound` | Receive Resend, Worker, ForwardEmail, or raw MIME inbound email |
 | `GET` | `/api/v1/email/{email}/messages` | Poll inbox messages, TTL expiry, and extracted OTP codes |
 | `GET` | `/api/v1/email/{email}/messages/{message_id}` | Fetch sanitized HTML and plain-text email body |
-| `DELETE` | `/api/v1/email/{email}` | Delete a mailbox and its messages early |
+| `DELETE` | `/api/v1/email/{email}` | Delete mailbox completely or clear messages (`?messages_only=true`) |
 | `POST` | `/api/v1/email/{email}/simulate` | Inject a local test verification email |
 | `GET` | `/api/v1/sms/countries` | Supported live SMS countries (`GB`, `FI`, `NL`) |
 | `POST` | `/api/v1/sms/generate` | Allocate an active public E.164 phone number |
 | `GET` | `/api/v1/sms/{number}/messages` | Poll incoming SMS messages and OTP codes |
-| `POST` | `/api/v1/sms/{number}/simulate` | Inject a local test verification SMS |
 
 ## Running Tests
 
@@ -140,6 +146,10 @@ Use a subdomain such as `mail.vaishnav.fun` so your root domain email (e.g. Host
 python -m backend.test_api
 ```
 
-## License
+## Security
 
-Licensed under the [MIT License](LICENSE).
+Never commit `.env`, API keys (`re_...`, `whsec_...`), or database URLs. See [`SECURITY.md`](SECURITY.md) for vulnerability reporting guidelines.
+
+## Contributing & License
+
+Contributions are welcome—see [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md). Licensed under the [MIT License](LICENSE).

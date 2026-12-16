@@ -133,6 +133,7 @@ async def generate_email(payload: Optional[EmailGenerateRequest] = None):
             options=body.options,
             username=body.username,
             domain=body.domain,
+            reuse_if_active=body.reuse_if_active,
         )
     except MailboxConflictError as exc:
         remaining = max(0, int(exc.expires_at - time.time()))
@@ -362,7 +363,7 @@ async def get_email_message_detail(email: str, message_id: str):
 
 
 @app.delete("/api/v1/email/{email}")
-async def delete_email_mailbox(email: str):
+async def delete_email_mailbox(email: str, messages_only: bool = False):
     if not email_service.validate_email(email):
         return _api_error(
             code="INVALID_EMAIL",
@@ -370,6 +371,14 @@ async def delete_email_mailbox(email: str):
             status=400,
             details={"email": email},
         )
+    if messages_only:
+        cleared = email_service.clear_mailbox_messages(email)
+        return {
+            "success": True,
+            "email": email,
+            "cleared_messages": cleared,
+            "deleted": False,
+        }
     deleted = email_service.delete_mailbox(email)
     return {
         "success": True,
