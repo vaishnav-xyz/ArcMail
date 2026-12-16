@@ -12,5 +12,9 @@ frontend/dist/
 .env
 .env.*
 *.log
+*.db
+*.sqlite
+*.sqlite3
+data/
 .DS_Store
 Thumbs.db

@@ -1,5 +1,10 @@
+import email as stdlib_email
 import email.header
+import email.parser
+import email.policy
+import email.utils
 import html
+import os
 import random
 import re
 import secrets
@@ -10,19 +15,29 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
+from backend.storage import MailboxConflictError, MailboxStore
+
 EMAIL_REGEX = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$")
+HANDLE_REGEX = re.compile(r"^[a-z0-9](?:[a-z0-9._-]{0,46}[a-z0-9])?$")
 OTP_REGEX = re.compile(
     r"(?:code|otp|pin|verification|token|passcode)\s*(?:is|:|#|-)?\s*\b(\d{3}\s\d{3}|\d{4,8})\b|\b(\d{3}\s\d{3}|\d{4,8})\b",
     re.IGNORECASE,
 )
 
-EMAIL_OPTIONS_META = [
+RESERVED_HANDLES = {
+    "postmaster",
+    "abuse",
+    "hostmaster",
+    "mailer-daemon",
+}
+
+RELAY_OPTIONS_META = [
     {
         "key": "mailtm",
         "label": "Mail.tm Live",
         "description": "Private JWT-backed temporary mailbox via Mail.tm.",
         "example": "arc9x2m1p@euploading.com",
-        "category": "custom_domain",
+        "category": "mailtm",
     },
     {
         "key": "sharklasers",
@@ -62,6 +77,29 @@ GUERRILLA_DOMAINS = {
 
 GUERRILLA_API = "https://api.guerrillamail.com/ajax.php"
 MAILTM_API = "https://api.mail.tm"
+
+
+def _load_custom_domains() -> List[str]:
+    raw = os.getenv("CUSTOM_MAIL_DOMAINS", "mail.vaishnav.fun")
+    seen = set()
+    domains: List[str] = []
+    for part in raw.split(","):
+        cleaned = part.strip().lstrip("@").lower()
+        if cleaned and "." in cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            domains.append(cleaned)
+    return domains or ["mail.vaishnav.fun"]
+
+
+def _load_custom_ttl() -> int:
+    try:
+        return max(60, int(os.getenv("CUSTOM_MAIL_TTL_SECONDS", "86400")))
+    except ValueError:
+        return 86400
+
+
+def _iso_from_ts(ts: float) -> str:
+    return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
 
 
 def extract_otp(text: str) -> Optional[str]:
@@ -121,23 +159,116 @@ def _random_handle(length: int = 8) -> str:
     return "".join(secrets.choice(alphabet) for _ in range(length))
 
 
+def _extract_email_address(raw_value: Optional[str]) -> str:
+    if not raw_value:
+        return ""
+    _, addr = stdlib_email.utils.parseaddr(raw_value)
+    return (addr or raw_value).strip().lower()
+
+
+def _decode_mime_part(part: Any) -> str:
+    try:
+        content = part.get_content()
+        if isinstance(content, str):
+            return content
+        if isinstance(content, bytes):
+            charset = part.get_content_charset() or "utf-8"
+            return content.decode(charset, errors="replace")
+    except Exception:
+        payload = part.get_payload(decode=True)
+        if isinstance(payload, bytes):
+            charset = part.get_content_charset() or "utf-8"
+            return payload.decode(charset, errors="replace")
+    return ""
+
+
+def _parse_raw_mime(raw_mime: str) -> Dict[str, str]:
+    msg = stdlib_email.parser.Parser(policy=stdlib_email.policy.default).parsestr(raw_mime)
+    from_name_raw, from_addr = stdlib_email.utils.parseaddr(str(msg.get("From") or ""))
+    subject = _decode_subject(msg.get("Subject"))
+    text_chunks: List[str] = []
+    html_chunks: List[str] = []
+
+    if msg.is_multipart():
+        for part in msg.walk():
+            if part.is_multipart():
+                continue
+            disp = str(part.get_content_disposition() or "").lower()
+            if disp == "attachment":
+                continue
+            ctype = part.get_content_type()
+            if ctype == "text/plain":
+                decoded = _decode_mime_part(part)
+                if decoded:
+                    text_chunks.append(decoded)
+            elif ctype == "text/html":
+                decoded = _decode_mime_part(part)
+                if decoded:
+                    html_chunks.append(decoded)
+    else:
+        ctype = msg.get_content_type()
+        decoded = _decode_mime_part(msg)
+        if ctype == "text/html":
+            html_chunks.append(decoded)
+        elif decoded:
+            text_chunks.append(decoded)
+
+    return {
+        "from_email": (from_addr or "").strip().lower(),
+        "from_name": _decode_subject(from_name_raw) if from_name_raw else "",
+        "subject": subject,
+        "text": "\n".join(text_chunks).strip(),
+        "html": "\n".join(html_chunks).strip(),
+    }
+
+
 class EmailService:
-    def __init__(self) -> None:
+    def __init__(self, store: Optional[MailboxStore] = None) -> None:
         self._mailboxes: Dict[str, Dict[str, Any]] = {}
         self._cached_domains: Tuple[float, List[str]] = (0.0, [])
+        self.custom_domains: List[str] = _load_custom_domains()
+        self.custom_ttl_seconds: int = _load_custom_ttl()
+        self.store: MailboxStore = store or MailboxStore()
 
     def validate_email(self, email: str) -> bool:
         return bool(email and len(email) <= 254 and EMAIL_REGEX.match(email))
 
+    def validate_handle(self, handle: str) -> Tuple[bool, str]:
+        cleaned = (handle or "").strip().lower()
+        if len(cleaned) < 2 or len(cleaned) > 48:
+            return False, "Custom username must be between 2 and 48 characters."
+        if ".." in cleaned or not HANDLE_REGEX.match(cleaned):
+            return (
+                False,
+                "Username may contain lowercase letters, numbers, '.', '_', '-' and must start/end with a letter or number.",
+            )
+        if cleaned in RESERVED_HANDLES:
+            return False, f"Username '{cleaned}' is reserved."
+        return True, cleaned
+
+    def is_custom_domain_address(self, email: str) -> bool:
+        if "@" not in email:
+            return False
+        domain = email.strip().lower().split("@", 1)[1]
+        return domain in self.custom_domains
+
     def get_options_metadata(self) -> List[Dict[str, str]]:
-        return EMAIL_OPTIONS_META
+        primary = self.custom_domains[0]
+        custom_meta = {
+            "key": "custom_24h",
+            "label": f"@{primary} (24h)",
+            "description": f"Custom 24-hour disposable mailbox on @{primary} with user-picked usernames.",
+            "example": f"alex@{primary}",
+            "category": "custom_24h",
+        }
+        return [custom_meta, *RELAY_OPTIONS_META]
 
     def _resolve_modes(
         self,
         custom_domain: Optional[bool],
         options: Optional[List[str]],
     ) -> List[str]:
-        valid_keys = {item["key"] for item in EMAIL_OPTIONS_META}
+        valid_keys = {item["key"] for item in self.get_options_metadata()}
         if options:
             mapped = [LEGACY_KEY_MAP.get(opt, opt) for opt in options]
             filtered = [opt for opt in mapped if opt in valid_keys]
@@ -147,7 +278,7 @@ class EmailService:
             return ["mailtm"]
         if custom_domain is False:
             return ["sharklasers", "guerrilla", "grr_la"]
-        return [item["key"] for item in EMAIL_OPTIONS_META]
+        return [item["key"] for item in self.get_options_metadata()]
 
     async def _fetch_mailtm_domains(self) -> List[str]:
         now = time.time()
@@ -250,13 +381,80 @@ class EmailService:
         except Exception:
             return None
 
+    def create_custom_mailbox(
+        self,
+        username: Optional[str] = None,
+        domain: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        target_domain = (domain or self.custom_domains[0]).strip().lstrip("@").lower()
+        if target_domain not in self.custom_domains:
+            raise ValueError(
+                f"UNSUPPORTED_DOMAIN:Domain '{target_domain}' is not enabled. Allowed: {', '.join(self.custom_domains)}"
+            )
+
+        if username is not None and username.strip() != "":
+            ok, handle_or_err = self.validate_handle(username)
+            if not ok:
+                raise ValueError(f"INVALID_HANDLE:{handle_or_err}")
+            handle = handle_or_err
+            address = f"{handle}@{target_domain}"
+            box = self.store.create_mailbox(
+                email=address,
+                local_part=handle,
+                domain=target_domain,
+                ttl_seconds=self.custom_ttl_seconds,
+                allow_existing=False,
+            )
+        else:
+            for _ in range(5):
+                handle = f"arc{_random_handle(7)}"
+                address = f"{handle}@{target_domain}"
+                try:
+                    box = self.store.create_mailbox(
+                        email=address,
+                        local_part=handle,
+                        domain=target_domain,
+                        ttl_seconds=self.custom_ttl_seconds,
+                        allow_existing=False,
+                    )
+                    break
+                except MailboxConflictError:
+                    continue
+            else:
+                handle = f"arc{_random_handle(10)}"
+                address = f"{handle}@{target_domain}"
+                box = self.store.ensure_mailbox(
+                    email=address,
+                    local_part=handle,
+                    domain=target_domain,
+                    ttl_seconds=self.custom_ttl_seconds,
+                )
+
+        now = time.time()
+        expires_at_ts = float(box["expires_at"])
+        return {
+            "email": box["email"],
+            "mode": "custom_24h",
+            "provider": target_domain,
+            "expires_in_seconds": max(0, int(expires_at_ts - now)),
+            "expires_at": _iso_from_ts(expires_at_ts),
+        }
+
     async def generate_email(
         self,
         custom_domain: Optional[bool] = None,
         options: Optional[List[str]] = None,
+        username: Optional[str] = None,
+        domain: Optional[str] = None,
     ) -> Dict[str, Any]:
+        if (username is not None and username.strip() != "") or domain:
+            return self.create_custom_mailbox(username=username, domain=domain)
+
         modes = self._resolve_modes(custom_domain, options)
         chosen_mode = random.choice(modes)
+
+        if chosen_mode == "custom_24h":
+            return self.create_custom_mailbox()
 
         if chosen_mode == "mailtm":
             box = await self._provision_mailtm() or await self._provision_guerrilla("sharklasers")
@@ -265,15 +463,16 @@ class EmailService:
 
         if box:
             self._mailboxes[box["email"].lower()] = box
+            now = time.time()
             return {
                 "email": box["email"],
                 "mode": box["mode"],
                 "provider": box["provider"],
+                "expires_in_seconds": 3600,
+                "expires_at": _iso_from_ts(now + 3600),
             }
 
-        fallback_addr = f"arc{_random_handle(7)}@arcbox.dev"
-        self._ensure_local_mailbox(fallback_addr, mode="offline", provider="arcmail-local")
-        return {"email": fallback_addr, "mode": "offline", "provider": "arcmail-local"}
+        return self.create_custom_mailbox()
 
     def _ensure_local_mailbox(
         self,
@@ -371,7 +570,32 @@ class EmailService:
         except Exception:
             return []
 
-    async def list_messages(self, email: str) -> List[Dict[str, Any]]:
+    async def list_messages_with_meta(self, email: str) -> Dict[str, Any]:
+        if self.is_custom_domain_address(email):
+            now = time.time()
+            box = self.store.get_mailbox(email, now=now)
+            messages = self.store.list_messages(email, now=now)
+            expires_at_iso = _iso_from_ts(float(box["expires_at"])) if box else None
+            expires_in = max(0, int(float(box["expires_at"]) - now)) if box else None
+            return {
+                "messages": [
+                    {
+                        "id": m["id"],
+                        "sender": m["sender"],
+                        "sender_name": m["sender_name"],
+                        "subject": m["subject"],
+                        "preview": m["preview"],
+                        "received_at": m["received_at"],
+                        "otp_code": m.get("otp_code"),
+                        "is_read": m.get("is_read", False),
+                        "source": m.get("source", "custom-domain"),
+                    }
+                    for m in messages
+                ],
+                "expires_at": expires_at_iso,
+                "expires_in_seconds": expires_in,
+            }
+
         box = self._ensure_local_mailbox(email)
         messages: List[Dict[str, Any]] = list(box.get("local_messages", []))
         if box.get("token"):
@@ -380,22 +604,33 @@ class EmailService:
             messages = (await self._fetch_guerrilla_messages(box["sid_token"], box["email"])) + messages
 
         messages.sort(key=lambda m: m.get("received_at", ""), reverse=True)
-        return [
-            {
-                "id": m["id"],
-                "sender": m["sender"],
-                "sender_name": m["sender_name"],
-                "subject": m["subject"],
-                "preview": m["preview"],
-                "received_at": m["received_at"],
-                "otp_code": m.get("otp_code"),
-                "is_read": m.get("is_read", False),
-                "source": m.get("source", "relay"),
-            }
-            for m in messages
-        ]
+        return {
+            "messages": [
+                {
+                    "id": m["id"],
+                    "sender": m["sender"],
+                    "sender_name": m["sender_name"],
+                    "subject": m["subject"],
+                    "preview": m["preview"],
+                    "received_at": m["received_at"],
+                    "otp_code": m.get("otp_code"),
+                    "is_read": m.get("is_read", False),
+                    "source": m.get("source", "relay"),
+                }
+                for m in messages
+            ],
+            "expires_at": None,
+            "expires_in_seconds": None,
+        }
+
+    async def list_messages(self, email: str) -> List[Dict[str, Any]]:
+        result = await self.list_messages_with_meta(email)
+        return result["messages"]
 
     async def get_message_detail(self, email: str, message_id: str) -> Optional[Dict[str, Any]]:
+        if self.is_custom_domain_address(email):
+            return self.store.get_message_detail(email, message_id)
+
         box = self._ensure_local_mailbox(email)
         for msg in box.get("local_messages", []):
             if msg["id"] == message_id:
@@ -481,6 +716,79 @@ class EmailService:
 
         return None
 
+    def ingest_inbound_email(
+        self,
+        to_addr: Optional[str],
+        from_email: Optional[str] = None,
+        from_name: Optional[str] = None,
+        subject: Optional[str] = None,
+        text: Optional[str] = None,
+        html_body: Optional[str] = None,
+        raw_mime: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        recipient = _extract_email_address(to_addr)
+        if not self.validate_email(recipient):
+            raise ValueError("INVALID_EMAIL:Recipient email address is malformed or missing.")
+        if not self.is_custom_domain_address(recipient):
+            raise ValueError(
+                f"UNSUPPORTED_DOMAIN:Domain for '{recipient}' is not configured in CUSTOM_MAIL_DOMAINS."
+            )
+
+        local_part, domain = recipient.split("@", 1)
+        parsed = _parse_raw_mime(raw_mime) if raw_mime else {}
+
+        sender_addr = _extract_email_address(from_email) or parsed.get("from_email") or "unknown@sender"
+        sender_label = (
+            (from_name or "").strip()
+            or parsed.get("from_name")
+            or (sender_addr.split("@")[0] if "@" in sender_addr else sender_addr)
+        )
+        final_subject = _decode_subject(subject or parsed.get("subject"))
+        raw_text = (text if text is not None else parsed.get("text") or "").strip()
+        raw_html = (html_body if html_body is not None else parsed.get("html") or "").strip()
+
+        clean_html = sanitize_html(raw_html)
+        final_text = raw_text or _strip_html(clean_html) or "(Empty message)"
+        if not clean_html:
+            clean_html = f"<pre>{html.escape(final_text)}</pre>"
+
+        otp = extract_otp(f"{final_subject}\n{final_text}")
+        preview_src = final_text or final_subject
+        preview = re.sub(r"\s+", " ", preview_src).strip()[:140] or "Click to read full email."
+
+        now = time.time()
+        box = self.store.ensure_mailbox(
+            email=recipient,
+            local_part=local_part,
+            domain=domain,
+            ttl_seconds=self.custom_ttl_seconds,
+            now=now,
+        )
+        record = {
+            "id": f"inb_{secrets.token_hex(8)}",
+            "sender": sender_addr,
+            "sender_name": sender_label,
+            "subject": final_subject,
+            "preview": preview,
+            "received_at": _iso_from_ts(now),
+            "otp_code": otp,
+            "is_read": False,
+            "source": "custom-domain",
+            "to": recipient,
+            "text_body": final_text,
+            "html_body": clean_html,
+        }
+        self.store.save_message(record, expires_at=float(box["expires_at"]), now=now)
+        return {
+            **record,
+            "expires_at": _iso_from_ts(float(box["expires_at"])),
+        }
+
+    def delete_mailbox(self, email: str) -> bool:
+        if self.is_custom_domain_address(email):
+            return self.store.delete_mailbox(email)
+        return self._mailboxes.pop(email.strip().lower(), None) is not None
+
     def simulate_incoming_email(
         self,
         email: str,
@@ -489,7 +797,6 @@ class EmailService:
         body_text: Optional[str] = None,
         otp: Optional[str] = None,
     ) -> Dict[str, Any]:
-        box = self._ensure_local_mailbox(email)
         code = otp or f"{secrets.randbelow(900000) + 100000}"
         final_subject = f"{subject} ({code})" if code not in subject else subject
         text_content = body_text or (
@@ -520,5 +827,20 @@ class EmailService:
             "text_body": text_content,
             "html_body": html_content,
         }
+
+        if self.is_custom_domain_address(email):
+            local_part, domain = email.strip().lower().split("@", 1)
+            now = time.time()
+            box = self.store.ensure_mailbox(
+                email=email.strip().lower(),
+                local_part=local_part,
+                domain=domain,
+                ttl_seconds=self.custom_ttl_seconds,
+                now=now,
+            )
+            self.store.save_message(record, expires_at=float(box["expires_at"]), now=now)
+            return record
+
+        box = self._ensure_local_mailbox(email)
         box["local_messages"].insert(0, record)
         return record

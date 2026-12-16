@@ -1,7 +1,14 @@
+import base64
+import hashlib
+import hmac
+import os
+import secrets
 import time
 from collections import defaultdict, deque
 from pathlib import Path
 from typing import Deque, Dict, Optional
+
+import httpx
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -11,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from backend.models import (
     EmailGenerateRequest,
     EmailGenerateResponse,
+    EmailInboundRequest,
     EmailMessageDetailResponse,
     EmailMessagesResponse,
     EmailSimulateRequest,
@@ -19,15 +27,16 @@ from backend.models import (
     SmsMessagesResponse,
     SmsSimulateRequest,
 )
-from backend.services.email_service import EmailService
+from backend.services.email_service import EmailService, _iso_from_ts
 from backend.services.sms_service import SmsService
+from backend.storage import MailboxConflictError
 
 RATE_LIMIT_MAX = 60
 RATE_LIMIT_WINDOW = 60
 
 app = FastAPI(
     title="ArcMail Relay API",
-    version="1.0.0",
+    version="1.1.0",
     description="Open-access ephemeral email and cellular SMS verification engine.",
     docs_url="/openapi-docs",
     redoc_url=None,
@@ -64,7 +73,7 @@ def _api_error(code: str, message: str, status: int, details: Optional[dict] = N
 @app.middleware("http")
 async def rate_limit_middleware(request: Request, call_next):
     path = request.url.path
-    if path.startswith("/api/v1") and not path.endswith("/health"):
+    if path.startswith("/api/v1") and not path.endswith("/health") and path != "/api/v1/email/inbound":
         forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
         client_ip = forwarded or (request.client.host if request.client else "127.0.0.1")
         now = time.time()
@@ -97,7 +106,10 @@ async def health_check():
         "success": True,
         "status": "operational",
         "service": "ArcMail Relay",
-        "version": "1.0.0",
+        "version": "1.1.0",
+        "custom_domains": email_service.custom_domains,
+        "custom_ttl_seconds": email_service.custom_ttl_seconds,
+        "storage": email_service.store.backend_name,
         "rate_limit": {"requests": RATE_LIMIT_MAX, "window_seconds": RATE_LIMIT_WINDOW},
     }
 
@@ -107,23 +119,202 @@ async def get_email_options():
     return {
         "success": True,
         "options": email_service.get_options_metadata(),
+        "custom_domains": email_service.custom_domains,
+        "custom_ttl_seconds": email_service.custom_ttl_seconds,
     }
 
 
 @app.post("/api/v1/email/generate", response_model=EmailGenerateResponse)
 async def generate_email(payload: Optional[EmailGenerateRequest] = None):
     body = payload or EmailGenerateRequest()
-    result = await email_service.generate_email(
-        custom_domain=body.custom_domain,
-        options=body.options,
-    )
+    try:
+        result = await email_service.generate_email(
+            custom_domain=body.custom_domain,
+            options=body.options,
+            username=body.username,
+            domain=body.domain,
+        )
+    except MailboxConflictError as exc:
+        remaining = max(0, int(exc.expires_at - time.time()))
+        return _api_error(
+            code="EMAIL_TAKEN",
+            message=f"{exc.email} is already active for another ~{max(1, remaining // 3600)}h. Pick a different username.",
+            status=409,
+            details={
+                "email": exc.email,
+                "expires_in_seconds": remaining,
+                "expires_at": _iso_from_ts(exc.expires_at),
+            },
+        )
+    except ValueError as exc:
+        raw = str(exc)
+        if ":" in raw:
+            code, msg = raw.split(":", 1)
+        else:
+            code, msg = "INVALID_REQUEST", raw
+        return _api_error(code=code, message=msg, status=400)
+
     return {
         "success": True,
         "email": result["email"],
         "mode": result["mode"],
         "provider": result["provider"],
-        "expires_in_seconds": 3600,
+        "expires_in_seconds": result.get("expires_in_seconds", 3600),
+        "expires_at": result.get("expires_at"),
     }
+
+
+def _verify_svix_signature(raw_body: bytes, headers, secret: str) -> bool:
+    svix_id = headers.get("svix-id", "").strip()
+    svix_ts = headers.get("svix-timestamp", "").strip()
+    svix_sig = headers.get("svix-signature", "").strip()
+    if not (svix_id and svix_ts and svix_sig):
+        return False
+    try:
+        ts_int = int(svix_ts)
+    except ValueError:
+        return False
+    if abs(int(time.time()) - ts_int) > 300:
+        return False
+    raw_secret = secret[6:] if secret.startswith("whsec_") else secret
+    try:
+        key_bytes = base64.b64decode(raw_secret)
+    except Exception:
+        return False
+    signed_content = f"{svix_id}.{svix_ts}.{raw_body.decode('utf-8', errors='replace')}"
+    digest = hmac.new(key_bytes, signed_content.encode("utf-8"), hashlib.sha256).digest()
+    expected = base64.b64encode(digest).decode("ascii")
+    for part in svix_sig.split():
+        if "," not in part:
+            continue
+        ver, sig_val = part.split(",", 1)
+        if ver == "v1" and secrets.compare_digest(sig_val, expected):
+            return True
+    return False
+
+
+def _pick_custom_recipient(value) -> Optional[str]:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return next(
+            (addr for addr in value if isinstance(addr, str) and email_service.is_custom_domain_address(addr)),
+            value[0] if value else None,
+        )
+    return None
+
+
+async def _fetch_resend_received_email(email_id: str, api_key: str) -> Optional[dict]:
+    if not (email_id and api_key):
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.get(
+                f"https://api.resend.com/emails/receiving/{email_id}",
+                headers={"Authorization": f"Bearer {api_key}", "User-Agent": "ArcMail/1.0"},
+            )
+            if resp.status_code == 200:
+                return resp.json()
+    except Exception:
+        pass
+    return None
+
+
+@app.post("/api/v1/email/inbound")
+async def receive_inbound_email(request: Request, payload: EmailInboundRequest):
+    raw_body = await request.body()
+    expected_secret = os.getenv("INBOUND_WEBHOOK_SECRET", "").strip()
+    resend_webhook_secret = os.getenv("RESEND_WEBHOOK_SECRET", "").strip()
+    is_resend_event = payload.type == "email.received" and isinstance(payload.data, dict)
+
+    if resend_webhook_secret and (is_resend_event or request.headers.get("svix-signature") or not expected_secret):
+        if not _verify_svix_signature(raw_body, request.headers, resend_webhook_secret):
+            return _api_error(
+                code="UNAUTHORIZED_WEBHOOK",
+                message="Invalid Resend webhook signature.",
+                status=401,
+            )
+    elif expected_secret:
+        header_secret = request.headers.get("x-arcmail-secret", "").strip()
+        auth_header = request.headers.get("authorization", "").strip()
+        bearer = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else ""
+        provided = header_secret or bearer
+        sig_header = request.headers.get("x-webhook-signature", "").strip()
+        hmac_valid = False
+        if sig_header:
+            expected_sig = hmac.new(expected_secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+            hmac_valid = secrets.compare_digest(sig_header.lower(), expected_sig.lower())
+        svix_valid = bool(
+            expected_secret.startswith("whsec_")
+            and _verify_svix_signature(raw_body, request.headers, expected_secret)
+        )
+        secret_valid = bool(provided and secrets.compare_digest(provided, expected_secret))
+        if not secret_valid and not hmac_valid and not svix_valid:
+            return _api_error(
+                code="UNAUTHORIZED_WEBHOOK",
+                message="Invalid or missing inbound webhook secret.",
+                status=401,
+            )
+
+    if payload.type and payload.type != "email.received":
+        return {"success": True, "ignored": payload.type}
+
+    if is_resend_event:
+        rdata = payload.data or {}
+        email_id = str(rdata.get("email_id") or "").strip()
+        resend_api_key = os.getenv("RESEND_API_KEY", "").strip()
+        fetched = await _fetch_resend_received_email(email_id, resend_api_key)
+        source_obj = fetched or rdata
+        hdrs = source_obj.get("headers") if isinstance(source_obj.get("headers"), dict) else {}
+        to_addr = (
+            _pick_custom_recipient(source_obj.get("to"))
+            or _pick_custom_recipient(rdata.get("to"))
+            or _pick_custom_recipient(source_obj.get("received_for"))
+            or _pick_custom_recipient(rdata.get("received_for"))
+        )
+        from_email = hdrs.get("from") or source_obj.get("from") or rdata.get("from")
+        subject = source_obj.get("subject") or rdata.get("subject")
+        text = source_obj.get("text")
+        html_body = source_obj.get("html")
+        from_name = payload.from_name
+        raw_mime = None
+    else:
+        envelope = payload.envelope or {}
+        hdrs = payload.headers or {}
+        env_to = _pick_custom_recipient(envelope.get("to"))
+        to_addr = payload.to or payload.recipient or env_to or hdrs.get("to")
+        from_email = payload.from_email or payload.sender or envelope.get("from") or hdrs.get("from")
+        subject = payload.subject or hdrs.get("subject")
+        text = payload.text
+        html_body = payload.html
+        from_name = payload.from_name
+        raw_mime = payload.raw
+
+    try:
+        saved = email_service.ingest_inbound_email(
+            to_addr=to_addr,
+            from_email=from_email,
+            from_name=from_name,
+            subject=subject,
+            text=text,
+            html_body=html_body,
+            raw_mime=raw_mime,
+        )
+    except ValueError as exc:
+        raw = str(exc)
+        code, msg = raw.split(":", 1) if ":" in raw else ("INVALID_INBOUND", raw)
+        return _api_error(code=code, message=msg, status=400)
+
+    return JSONResponse(
+        status_code=201,
+        content={
+            "success": True,
+            "id": saved["id"],
+            "email": saved["to"],
+            "otp_code": saved.get("otp_code"),
+            "expires_at": saved.get("expires_at"),
+        },
+    )
 
 
 @app.get("/api/v1/email/{email}/messages", response_model=EmailMessagesResponse)
@@ -135,12 +326,14 @@ async def list_email_messages(email: str):
             status=400,
             details={"email": email},
         )
-    messages = await email_service.list_messages(email)
+    result = await email_service.list_messages_with_meta(email)
     return {
         "success": True,
         "email": email,
-        "count": len(messages),
-        "messages": messages,
+        "count": len(result["messages"]),
+        "messages": result["messages"],
+        "expires_at": result.get("expires_at"),
+        "expires_in_seconds": result.get("expires_in_seconds"),
     }
 
 
@@ -165,6 +358,23 @@ async def get_email_message_detail(email: str, message_id: str):
         "success": True,
         "email": email,
         "message": detail,
+    }
+
+
+@app.delete("/api/v1/email/{email}")
+async def delete_email_mailbox(email: str):
+    if not email_service.validate_email(email):
+        return _api_error(
+            code="INVALID_EMAIL",
+            message="Provided email address is malformed.",
+            status=400,
+            details={"email": email},
+        )
+    deleted = email_service.delete_mailbox(email)
+    return {
+        "success": True,
+        "email": email,
+        "deleted": deleted,
     }
 
 

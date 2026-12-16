@@ -1,16 +1,42 @@
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class EmailGenerateRequest(BaseModel):
     custom_domain: Optional[bool] = Field(
         default=None,
-        description="True for custom/live domains, False for alias-only modes, None for any enabled rule.",
+        description="True for Mail.tm, False for Guerrilla relays, None for enabled rules.",
     )
     options: Optional[List[str]] = Field(
         default=None,
-        description="Granular rule keys: custom_domain, dot_alias, plus_alias, alt_domain.",
+        description="Granular rule keys: custom_24h, mailtm, sharklasers, guerrilla, grr_la.",
     )
+    username: Optional[str] = Field(
+        default=None,
+        description="Custom local-part handle (e.g. 'alex') on an active custom domain.",
+    )
+    domain: Optional[str] = Field(
+        default=None,
+        description="Target custom domain (e.g. 'mail.vaishnav.fun').",
+    )
+
+
+class EmailInboundRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    to: Optional[str] = Field(default=None)
+    recipient: Optional[str] = Field(default=None)
+    from_email: Optional[str] = Field(default=None, alias="from")
+    from_name: Optional[str] = Field(default=None)
+    sender: Optional[str] = Field(default=None)
+    subject: Optional[str] = Field(default=None)
+    text: Optional[str] = Field(default=None)
+    html: Optional[str] = Field(default=None)
+    raw: Optional[str] = Field(default=None)
+    envelope: Optional[Dict[str, Any]] = Field(default=None)
+    headers: Optional[Dict[str, Any]] = Field(default=None)
+    type: Optional[str] = Field(default=None)
+    data: Optional[Dict[str, Any]] = Field(default=None)
 
 
 class EmailSimulateRequest(BaseModel):
@@ -43,7 +69,8 @@ class EmailGenerateResponse(BaseModel):
     email: str
     mode: str
     provider: str
-    expires_in_seconds: int = 3600
+    expires_in_seconds: int = 86400
+    expires_at: Optional[str] = None
 
 
 class EmailMessagesResponse(BaseModel):
@@ -51,6 +78,8 @@ class EmailMessagesResponse(BaseModel):
     email: str
     count: int
     messages: List[EmailMessageSummary]
+    expires_at: Optional[str] = None
+    expires_in_seconds: Optional[int] = None
 
 
 class EmailMessageDetailResponse(BaseModel):
@@ -62,7 +91,7 @@ class EmailMessageDetailResponse(BaseModel):
 class SmsGenerateRequest(BaseModel):
     country: Optional[str] = Field(
         default=None,
-        description="ISO country code (SE, GB, FI, DK, BE, DE, NL) or None for random.",
+        description="ISO country code (GB, FI, NL) or None for random.",
     )
 
 

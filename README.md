@@ -6,7 +6,8 @@ Live URL: `https://arcmail.vaishnav.fun`
 
 ## Features
 
-- **Disposable Inbox (`/`)**: Instant throwaway addresses backed by **Mail.tm** (`@euploading.com`) and **GuerrillaMail** (`@sharklasers.com`, `@guerrillamailblock.com`, `@grr.la`, `@pokemail.net`), with provider filtering, local mailbox history, automatic OTP extraction, sandboxed HTML / Plain-Text preview (`Dark` and `Paper` themes), and a local OTP test trigger.
+- **Custom 24h Domain Inbox (`/`)**: Create custom usernames or random addresses on your own subdomain (e.g. `alex@mail.vaishnav.fun`) with automatic 24-hour expiration (`86400s`), SQLite/PostgreSQL storage, live TTL countdown, and Cloudflare Email Worker inbound routing.
+- **Disposable Relay Providers (`/`)**: Built-in fallback relays backed by **Mail.tm** (`@euploading.com`) and **GuerrillaMail** (`@sharklasers.com`, `@guerrillamailblock.com`, `@grr.la`, `@pokemail.net`), with provider filtering, local mailbox history, automatic OTP extraction, sandboxed HTML / Plain-Text preview (`Dark` and `Paper` themes), early burn, and a local OTP test trigger.
 - **Virtual SMS Numbers (`/sms`)**: Active public lines across the **United Kingdom (`+44`)**, **Finland (`+358`)**, and **Netherlands (`+31`)** via AnonymSMS, auto-polling every 15s with OTP parsing and local simulation support.
 - **API Reference & Playground (`/api-docs`)**: Zero-key REST API under `/api/v1/*`, live interactive tester, synced `cURL` / `JavaScript` / `Python` / `Node` snippets, standardized error codes, and IP rate limiting (`60 requests / 60s`).
 
@@ -98,15 +99,35 @@ docker compose up -d --build
 3. Render automatically injects `$PORT`; `Dockerfile` binds `uvicorn` to `0.0.0.0:${PORT:-8000}`.
 4. Optional: Add `arcmail.vaishnav.fun` under **Settings → Custom Domains** and point your DNS `CNAME` record to your Render service URL.
 
+### Custom 24h Domain Mail Setup (Resend Inbound Free Tier + Render)
+
+Use a subdomain such as `mail.vaishnav.fun` so your root domain email (e.g. Hostinger `@vaishnav.fun`) remains untouched.
+
+1. **Create a Free Resend Account & Verify `mail.vaishnav.fun`**:
+   - Sign up free at [Resend](https://resend.com) (no credit card required, supports `.fun` domains and catch-all subdomain receiving up to 100 emails/day).
+   - Under **Domains → Add Domain**, enter `mail.vaishnav.fun`, add the DNS records Resend gives you in Cloudflare, and enable **Receiving** (adds one `MX` record on `mail` in Cloudflare).
+   - Create an API key with receiving/read permission (`RESEND_API_KEY`).
+   - Under **Webhooks → Add Webhook**, set Endpoint URL to `https://arcmail-12d0.onrender.com/api/v1/email/inbound` and subscribe to **`email.received`**. Copy the signing secret (`whsec_...`).
+2. **Configure Render Environment Variables**:
+   - `CUSTOM_MAIL_DOMAINS`: `mail.vaishnav.fun`
+   - `CUSTOM_MAIL_TTL_SECONDS`: `86400`
+   - `RESEND_API_KEY`: `re_...` *(used to fetch incoming email HTML/text bodies from `email.received`)*
+   - `RESEND_WEBHOOK_SECRET`: `whsec_...` *(verifies Svix webhook signatures)*
+   - `DATABASE_URL` *(optional)*: PostgreSQL URL (Neon / Supabase / Render Postgres) to persist 24h inboxes across Render redeploys; defaults to SQLite when omitted.
+
+*(Alternative: [`cloudflare/email-worker.js`](cloudflare/email-worker.js) can forward raw MIME email with `INBOUND_WEBHOOK_SECRET` when using Cloudflare Email Routing on an apex domain.)*
+
 ## API Overview
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/v1/health` | Health status and rate-limit configuration |
-| `GET` | `/api/v1/email/options` | Available disposable email provider keys |
-| `POST` | `/api/v1/email/generate` | Provision a disposable email inbox |
-| `GET` | `/api/v1/email/{email}/messages` | Poll inbox messages and extracted OTP codes |
+| `GET` | `/api/v1/health` | Health status, custom domains, storage backend, and rate limits |
+| `GET` | `/api/v1/email/options` | Available email provider keys and configured `custom_domains` |
+| `POST` | `/api/v1/email/generate` | Provision a random or custom 24h email (`{ username, domain }`) |
+| `POST` | `/api/v1/email/inbound` | Receive forwarded raw MIME / JSON email from Cloudflare Worker |
+| `GET` | `/api/v1/email/{email}/messages` | Poll inbox messages, TTL expiry, and extracted OTP codes |
 | `GET` | `/api/v1/email/{email}/messages/{message_id}` | Fetch sanitized HTML and plain-text email body |
+| `DELETE` | `/api/v1/email/{email}` | Delete a mailbox and its messages early |
 | `POST` | `/api/v1/email/{email}/simulate` | Inject a local test verification email |
 | `GET` | `/api/v1/sms/countries` | Supported live SMS countries (`GB`, `FI`, `NL`) |
 | `POST` | `/api/v1/sms/generate` | Allocate an active public E.164 phone number |

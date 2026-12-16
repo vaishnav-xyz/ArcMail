@@ -15,15 +15,10 @@ const SECTIONS = [
 ];
 
 const EMAIL_STRATEGIES = [
+  { id: "custom_24h", label: "Custom 24h Domain", desc: 'options: ["custom_24h"]', body: { options: ["custom_24h"] } },
+  { id: "custom_user", label: "Custom Username (24h)", desc: 'username: "devtest", domain: "mail.vaishnav.fun"', body: { username: "devtest", domain: "mail.vaishnav.fun" } },
   { id: "auto", label: "Auto / Random", desc: "All live providers enabled", body: {} },
   { id: "custom", label: "Mail.tm Live", desc: "custom_domain: true", body: { custom_domain: true } },
-  { id: "alias", label: "Guerrilla Relay", desc: "custom_domain: false", body: { custom_domain: false } },
-  {
-    id: "granular",
-    label: "Granular Options",
-    desc: 'options: ["sharklasers", "grr_la"]',
-    body: { options: ["sharklasers", "grr_la"] },
-  },
 ];
 
 const SMS_COUNTRIES = [
@@ -80,7 +75,7 @@ function buildRecipe(lang, baseUrl) {
 export default function ApiDocsPage() {
   const [activeSection, setActiveSection] = useState("console");
   const [consoleTab, setConsoleTab] = useState("email");
-  const [emailStrategy, setEmailStrategy] = useState("auto");
+  const [emailStrategy, setEmailStrategy] = useState("custom_24h");
   const [smsCountry, setSmsCountry] = useState("ALL");
   const [snippetLang, setSnippetLang] = useState("cURL");
   const [recipeLang, setRecipeLang] = useState("Python");
@@ -380,21 +375,31 @@ export default function ApiDocsPage() {
       <section id="email-api" className="arc-card scroll-mt-36 space-y-3 rounded-3xl p-6">
         <h2 className="text-lg font-semibold text-white">Email API</h2>
         {[
-          { method: "GET", path: "/api/v1/email/options", desc: "Lists supported generation rules." },
+          { method: "GET", path: "/api/v1/email/options", desc: "Lists supported generation rules and custom_domains." },
           {
             method: "POST",
             path: "/api/v1/email/generate",
-            desc: "Generates an address. Supports { custom_domain?: bool, options?: string[] }.",
+            desc: "Provisions a random or custom 24h address. Supports { username?, domain?, custom_domain?, options? }.",
           },
           {
             method: "GET",
             path: "/api/v1/email/{email}/messages",
-            desc: "Polls incoming messages and auto-extracted otp_code values.",
+            desc: "Polls incoming messages, expiry timestamps, and auto-extracted otp_code values.",
           },
           {
             method: "GET",
             path: "/api/v1/email/{email}/messages/{message_id}",
             desc: "Returns sanitized HTML and plain-text email content.",
+          },
+          {
+            method: "DELETE",
+            path: "/api/v1/email/{email}",
+            desc: "Burns a disposable mailbox and deletes all stored messages immediately.",
+          },
+          {
+            method: "POST",
+            path: "/api/v1/email/inbound",
+            desc: "Receives raw MIME or JSON emails forwarded from Cloudflare Email Workers (secured via X-ArcMail-Secret).",
           },
         ].map((ep) => (
           <div key={ep.path} className="rounded-2xl border border-white/[0.07] bg-[#07080a] p-4">
@@ -403,6 +408,8 @@ export default function ApiDocsPage() {
                 className={`rounded px-2 py-0.5 font-semibold ${
                   ep.method === "GET"
                     ? "bg-[#2EE59D]/15 text-[#6EE7B7]"
+                    : ep.method === "DELETE"
+                    ? "bg-rose-500/15 text-rose-300"
                     : "bg-sky-500/15 text-sky-300"
                 }`}
               >
@@ -453,6 +460,8 @@ export default function ApiDocsPage() {
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {[
             { code: "INVALID_EMAIL", status: 400, note: "Malformed email address." },
+            { code: "INVALID_HANDLE", status: 400, note: "Invalid or reserved custom username." },
+            { code: "EMAIL_TAKEN", status: 409, note: "Custom 24h inbox is already active." },
             { code: "INVALID_COUNTRY", status: 400, note: "Unsupported country code." },
             { code: "MESSAGE_NOT_FOUND", status: 404, note: "Message ID not found." },
             { code: "RATE_LIMIT_EXCEEDED", status: 429, note: "60 requests / 60s exceeded." },

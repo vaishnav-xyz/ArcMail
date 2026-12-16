@@ -1,21 +1,24 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  AlertCircle,
   Check,
   ChevronLeft,
   ChevronRight,
   Clock,
+  Flame,
   FlaskConical,
   Plus,
   RefreshCw,
   RotateCcw,
   SlidersHorizontal,
+  Sparkles,
   Terminal,
   Trash2,
 } from "lucide-react";
 import CopyChip from "../components/CopyChip";
 import { apiRequest } from "../lib/api";
 
-const RULES = [
+const RELAY_RULES = [
   {
     key: "mailtm",
     title: "Mail.tm Live",
@@ -41,16 +44,44 @@ const RULES = [
 const HISTORY_KEY = "arcmail_email_history_v1";
 const POLL_SECONDS = 15;
 
+function formatRemainingTtl(expiresAtIso, nowMs) {
+  if (!expiresAtIso) return "";
+  const target = new Date(expiresAtIso).getTime();
+  if (Number.isNaN(target)) return "";
+  const diffSec = Math.floor((target - nowMs) / 1000);
+  if (diffSec <= 0) return "Expired";
+  const hrs = Math.floor(diffSec / 3600);
+  const mins = Math.floor((diffSec % 3600) / 60);
+  if (hrs > 0) return `${hrs}h ${mins}m left`;
+  if (mins > 0) return `${mins}m left`;
+  return `${diffSec}s left`;
+}
+
 export default function TempMailPage() {
+  const [customDomains, setCustomDomains] = useState(["mail.vaishnav.fun"]);
+  const [selectedDomain, setSelectedDomain] = useState("mail.vaishnav.fun");
+  const [customHandle, setCustomHandle] = useState("");
+  const [customError, setCustomError] = useState("");
+
   const [activeEmail, setActiveEmail] = useState("");
-  const [provider, setProvider] = useState("mail.tm");
+  const [provider, setProvider] = useState("mail.vaishnav.fun");
+  const [activeMode, setActiveMode] = useState("custom_24h");
+  const [expiresAt, setExpiresAt] = useState(null);
   const [generating, setGenerating] = useState(true);
+  const [creatingCustom, setCreatingCustom] = useState(false);
+  const [burning, setBurning] = useState(false);
+
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [selectedRules, setSelectedRules] = useState(() => RULES.map((r) => r.key));
+  const [selectedRules, setSelectedRules] = useState(["custom_24h"]);
   const [history, setHistory] = useState(() => {
     try {
       const saved = localStorage.getItem(HISTORY_KEY);
-      return saved ? JSON.parse(saved) : [];
+      if (!saved) return [];
+      const parsed = JSON.parse(saved);
+      const now = Date.now();
+      return parsed.filter(
+        (item) => !item.expiresAt || new Date(item.expiresAt).getTime() > now
+      );
     } catch {
       return [];
     }
@@ -60,6 +91,7 @@ export default function TempMailPage() {
   const [pollingLoading, setPollingLoading] = useState(false);
   const [autoPoll, setAutoPoll] = useState(true);
   const [countdown, setCountdown] = useState(POLL_SECONDS);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [selectedMessage, setSelectedMessage] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [viewMode, setViewMode] = useState("html");
@@ -67,18 +99,44 @@ export default function TempMailPage() {
   const [simulating, setSimulating] = useState(false);
   const [copiedOtpId, setCopiedOtpId] = useState(null);
 
-  const persistHistory = (next) => {
+  const rules = useMemo(() => {
+    const primaryDomain = customDomains[0] || "mail.vaishnav.fun";
+    return [
+      {
+        key: "custom_24h",
+        title: `@${primaryDomain} (24h)`,
+        subtitle: "Custom 24-hour disposable mailbox on your domain",
+      },
+      ...RELAY_RULES,
+    ];
+  }, [customDomains]);
+
+  const persistHistory = useCallback((next) => {
     setHistory(next);
     try {
       localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
     } catch {
     }
-  };
+  }, []);
 
-  const pushHistory = useCallback((email, prov) => {
+  const pushHistory = useCallback((email, prov, mode, expAt) => {
     setHistory((prev) => {
-      const filtered = prev.filter((item) => item.email !== email);
-      const next = [{ email, provider: prov, createdAt: new Date().toISOString() }, ...filtered].slice(0, 12);
+      const now = Date.now();
+      const filtered = prev.filter(
+        (item) =>
+          item.email !== email &&
+          (!item.expiresAt || new Date(item.expiresAt).getTime() > now)
+      );
+      const next = [
+        {
+          email,
+          provider: prov,
+          mode: mode || "custom_24h",
+          expiresAt: expAt || null,
+          createdAt: new Date().toISOString(),
+        },
+        ...filtered,
+      ].slice(0, 12);
       try {
         localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
       } catch {
@@ -94,6 +152,9 @@ export default function TempMailPage() {
       const res = await apiRequest(`/api/v1/email/${encodeURIComponent(targetEmail)}/messages`);
       if (res.ok && res.data?.success) {
         setMessages(res.data.messages || []);
+        if (res.data.expires_at) {
+          setExpiresAt(res.data.expires_at);
+        }
       }
     } finally {
       setPollingLoading(false);
@@ -104,35 +165,116 @@ export default function TempMailPage() {
   const generateAddress = useCallback(
     async (rulesOverride) => {
       setGenerating(true);
+      setCustomError("");
       setSelectedMessage(null);
       const rulesToUse = rulesOverride || selectedRules;
       try {
-        const payload = rulesToUse.length === RULES.length ? {} : { options: rulesToUse };
+        const payload =
+          rulesToUse.length === rules.length ? {} : { options: rulesToUse };
         const res = await apiRequest("/api/v1/email/generate", {
           method: "POST",
           body: JSON.stringify(payload),
         });
         if (res.ok && res.data?.email) {
           setActiveEmail(res.data.email);
-          setProvider(res.data.provider || "mail.tm");
+          setProvider(res.data.provider || "mail.vaishnav.fun");
+          setActiveMode(res.data.mode || "custom_24h");
+          setExpiresAt(res.data.expires_at || null);
           setMessages([]);
-          pushHistory(res.data.email, res.data.provider || "mail.tm");
+          pushHistory(
+            res.data.email,
+            res.data.provider || "mail.vaishnav.fun",
+            res.data.mode,
+            res.data.expires_at
+          );
           fetchMessages(res.data.email);
         }
       } finally {
         setGenerating(false);
       }
     },
-    [selectedRules, pushHistory, fetchMessages]
+    [selectedRules, rules.length, pushHistory, fetchMessages]
   );
 
+  const handleCreateCustom = async (e) => {
+    e.preventDefault();
+    const cleaned = customHandle.trim().toLowerCase();
+    setCustomError("");
+    if (!cleaned) {
+      setCustomError("Enter a custom username first (e.g. alex or dev-test).");
+      return;
+    }
+    setCreatingCustom(true);
+    setSelectedMessage(null);
+    try {
+      const res = await apiRequest("/api/v1/email/generate", {
+        method: "POST",
+        body: JSON.stringify({
+          username: cleaned,
+          domain: selectedDomain,
+        }),
+      });
+      if (res.ok && res.data?.email) {
+        setActiveEmail(res.data.email);
+        setProvider(res.data.provider || selectedDomain);
+        setActiveMode(res.data.mode || "custom_24h");
+        setExpiresAt(res.data.expires_at || null);
+        setMessages([]);
+        setCustomHandle("");
+        pushHistory(
+          res.data.email,
+          res.data.provider || selectedDomain,
+          res.data.mode || "custom_24h",
+          res.data.expires_at
+        );
+        fetchMessages(res.data.email);
+      } else {
+        setCustomError(
+          res.data?.error?.message || "Could not reserve this custom address."
+        );
+      }
+    } finally {
+      setCreatingCustom(false);
+    }
+  };
+
+  const handleBurnInbox = async () => {
+    if (!activeEmail || burning) return;
+    setBurning(true);
+    const burned = activeEmail;
+    try {
+      await apiRequest(`/api/v1/email/${encodeURIComponent(burned)}`, {
+        method: "DELETE",
+      });
+      persistHistory(history.filter((item) => item.email !== burned));
+      setSelectedMessage(null);
+      setMessages([]);
+      await generateAddress();
+    } finally {
+      setBurning(false);
+    }
+  };
+
   useEffect(() => {
-    generateAddress(RULES.map((r) => r.key));
+    let mounted = true;
+    apiRequest("/api/v1/email/options").then((res) => {
+      if (!mounted) return;
+      const list = res.data?.custom_domains;
+      if (Array.isArray(list) && list.length > 0) {
+        setCustomDomains(list);
+        setSelectedDomain(list[0]);
+      }
+    });
+    generateAddress(["custom_24h"]);
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   useEffect(() => {
     if (!autoPoll || !activeEmail) return;
     const timer = setInterval(() => {
+      setNowMs(Date.now());
       setCountdown((prev) => {
         if (prev <= 1) {
           fetchMessages(activeEmail);
@@ -210,8 +352,8 @@ export default function TempMailPage() {
 
   const curlCommand = useMemo(() => {
     const origin = "https://arcmail.vaishnav.fun";
-    return `curl -s "${origin}/api/v1/email/${encodeURIComponent(activeEmail || "user@arcbox.dev")}/messages"`;
-  }, [activeEmail]);
+    return `curl -s "${origin}/api/v1/email/${encodeURIComponent(activeEmail || `alex@${customDomains[0] || "mail.vaishnav.fun"}`)}/messages"`;
+  }, [activeEmail, customDomains]);
 
   const wrappedHtmlBody = useMemo(() => {
     if (!selectedMessage?.html_body) return "";
@@ -222,7 +364,9 @@ export default function TempMailPage() {
     return `<!doctype html><html><head><meta charset="utf-8"/><style>${baseStyle}</style></head><body>${selectedMessage.html_body}</body></html>`;
   }, [selectedMessage, htmlTheme]);
 
-  const allRulesEnabled = selectedRules.length === RULES.length;
+  const allRulesEnabled = selectedRules.length === rules.length;
+  const ttlText = useMemo(() => formatRemainingTtl(expiresAt, nowMs), [expiresAt, nowMs]);
+  const isCustom24h = activeMode === "custom_24h" || customDomains.some((d) => activeEmail.toLowerCase().endsWith(`@${d}`));
 
   return (
     <div className="animate-arc-in space-y-6">
@@ -230,19 +374,27 @@ export default function TempMailPage() {
         <div>
           <div className="mb-2 inline-flex items-center gap-2 font-mono text-[11px] font-medium uppercase tracking-widest text-sky-400">
             <span className="h-1.5 w-1.5 rounded-full bg-[#2EE59D] shadow-[0_0_8px_#2EE59D]" />
-            Instant Inbox
+            24h Custom &amp; Instant Inbox
           </div>
           <h1 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">
             Disposable Inbox
           </h1>
           <p className="mt-1 text-sm text-zinc-400">
-            Spin up a throwaway address in one click—catch signups, links, and OTPs without touching your real mail.
+            Create a custom 24-hour <span className="font-mono text-zinc-200">@{customDomains[0]}</span> mailbox or spin up instant relay addresses.
           </p>
         </div>
 
-        <span className="self-start rounded-full border border-sky-400/25 bg-sky-400/10 px-3 py-1 font-mono text-[11px] text-sky-200 sm:self-end">
-          relay: <strong className="text-[#2EE59D]">{provider}</strong>
-        </span>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-end">
+          {ttlText && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2EE59D]/30 bg-[#2EE59D]/10 px-3 py-1 font-mono text-[11px] text-[#6EE7B7]">
+              <Clock className="h-3 w-3" />
+              {isCustom24h ? `24h TTL • ${ttlText}` : ttlText}
+            </span>
+          )}
+          <span className="rounded-full border border-sky-400/25 bg-sky-400/10 px-3 py-1 font-mono text-[11px] text-sky-200">
+            relay: <strong className="text-[#2EE59D]">{provider}</strong>
+          </span>
+        </div>
       </div>
 
       <section className="arc-card rounded-3xl p-5 sm:p-6">
@@ -268,29 +420,82 @@ export default function TempMailPage() {
             type="text"
             readOnly
             aria-label="Active temporary email address"
-            value={generating ? "Provisioning mailbox..." : activeEmail}
+            value={generating || creatingCustom ? "Provisioning mailbox..." : activeEmail}
             onClick={(e) => e.target.select()}
             className="w-full select-all bg-transparent font-mono text-sm text-white outline-none sm:text-[15px]"
           />
         </div>
+
+        <form onSubmit={handleCreateCustom} className="mt-3 space-y-2">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="arc-input-box flex min-w-0 flex-1 items-center rounded-2xl px-3.5 py-2.5">
+              <input
+                type="text"
+                value={customHandle}
+                onChange={(e) => {
+                  setCustomHandle(e.target.value);
+                  if (customError) setCustomError("");
+                }}
+                placeholder="Pick custom username (e.g. alex)"
+                aria-label="Custom email username"
+                maxLength={48}
+                className="min-w-0 flex-1 bg-transparent font-mono text-xs text-white placeholder-zinc-500 outline-none sm:text-sm"
+              />
+              {customDomains.length > 1 ? (
+                <select
+                  value={selectedDomain}
+                  onChange={(e) => setSelectedDomain(e.target.value)}
+                  aria-label="Select custom domain"
+                  className="ml-2 rounded-lg border border-white/[0.1] bg-[#0c0e13] px-2 py-1 font-mono text-xs text-[#6EE7B7] outline-none"
+                >
+                  {customDomains.map((dom) => (
+                    <option key={dom} value={dom}>
+                      @{dom}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span className="ml-2 shrink-0 rounded-lg border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 font-mono text-xs text-[#6EE7B7]">
+                  @{selectedDomain}
+                </span>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={creatingCustom || generating}
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full border border-[#2EE59D]/35 bg-[#2EE59D]/15 px-4 py-2.5 font-mono text-xs font-medium text-[#6EE7B7] transition hover:border-[#2EE59D]/60 hover:bg-[#2EE59D]/25 hover:text-white disabled:opacity-45"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>{creatingCustom ? "Creating..." : "Claim 24h Inbox"}</span>
+            </button>
+          </div>
+
+          {customError && (
+            <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+              <span>{customError}</span>
+            </div>
+          )}
+        </form>
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
               onClick={() => generateAddress()}
-              disabled={generating}
+              disabled={generating || creatingCustom}
               className="arc-btn-white-glow"
             >
               <Plus className="h-4 w-4" />
-              {generating ? "Creating..." : "New Address"}
+              {generating ? "Creating..." : "Random Address"}
             </button>
 
             <CopyChip
               value={activeEmail}
               label="Copy Address"
               copiedLabel="Copied"
-              disabled={generating || !activeEmail}
+              disabled={generating || creatingCustom || !activeEmail}
               className="arc-btn-dark"
             />
 
@@ -306,16 +511,29 @@ export default function TempMailPage() {
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={handleSimulate}
-            disabled={generating || simulating || !activeEmail}
-            title="Send a local test OTP email"
-            className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-400/10 px-3.5 py-2 font-mono text-xs text-emerald-300 transition hover:border-emerald-400/50 hover:text-white disabled:opacity-45"
-          >
-            <FlaskConical className="h-3.5 w-3.5 text-[#2EE59D]" />
-            <span>{simulating ? "Sending..." : "Test OTP"}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleBurnInbox}
+              disabled={generating || burning || !activeEmail}
+              title="Delete this inbox immediately"
+              className="inline-flex items-center gap-1.5 rounded-full border border-rose-400/25 bg-rose-400/10 px-3.5 py-2 font-mono text-xs text-rose-300 transition hover:border-rose-400/50 hover:text-white disabled:opacity-45"
+            >
+              <Flame className="h-3.5 w-3.5" />
+              <span>{burning ? "Burning..." : "Burn"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSimulate}
+              disabled={generating || simulating || !activeEmail}
+              title="Send a local test OTP email"
+              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-400/10 px-3.5 py-2 font-mono text-xs text-emerald-300 transition hover:border-emerald-400/50 hover:text-white disabled:opacity-45"
+            >
+              <FlaskConical className="h-3.5 w-3.5 text-[#2EE59D]" />
+              <span>{simulating ? "Sending..." : "Test OTP"}</span>
+            </button>
+          </div>
         </div>
 
         {settingsOpen && (
@@ -327,14 +545,14 @@ export default function TempMailPage() {
                     Mail Providers
                   </span>
                   <span className="rounded-full bg-[#2EE59D]/15 px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#6EE7B7]">
-                    {selectedRules.length}/4 active
+                    {selectedRules.length}/{rules.length} active
                   </span>
                 </div>
 
                 {!allRulesEnabled && (
                   <button
                     type="button"
-                    onClick={() => setSelectedRules(RULES.map((r) => r.key))}
+                    onClick={() => setSelectedRules(rules.map((r) => r.key))}
                     className="inline-flex items-center gap-1 text-xs text-zinc-400 transition hover:text-white"
                   >
                     <RotateCcw className="h-3 w-3" />
@@ -344,7 +562,7 @@ export default function TempMailPage() {
               </div>
 
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {RULES.map((rule) => {
+                {rules.map((rule) => {
                   const enabled = selectedRules.includes(rule.key);
                   return (
                     <button
@@ -405,7 +623,9 @@ export default function TempMailPage() {
                         type="button"
                         onClick={() => {
                           setActiveEmail(item.email);
-                          setProvider(item.provider || "mail.tm");
+                          setProvider(item.provider || "mail.vaishnav.fun");
+                          setActiveMode(item.mode || "custom_24h");
+                          setExpiresAt(item.expiresAt || null);
                           setSelectedMessage(null);
                           fetchMessages(item.email);
                         }}
@@ -548,7 +768,7 @@ export default function TempMailPage() {
               {pollingLoading ? "Scanning for mail..." : "Nothing here yet"}
             </p>
             <p className="mt-1 text-xs text-zinc-400">
-              Drop this address into any signup form—new mail lands here automatically.
+              Drop this address into any signup form—new mail lands here automatically and expires after 24 hours.
             </p>
           </div>
         ) : (
