@@ -1,10 +1,13 @@
 import os
+import socket
 import sqlite3
+import sys
 import tempfile
 import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 
 
 class MailboxConflictError(Exception):
@@ -37,27 +40,53 @@ class MailboxStore:
             raw_url = "postgresql://" + raw_url[len("postgres://") :]
         self._database_url = raw_url
         self._use_postgres = raw_url.startswith("postgresql://")
+        self._pg_fallback = False
         self._sqlite_path = db_path or _default_sqlite_path()
         self._sqlite_conn: Optional[sqlite3.Connection] = None
         self._pg_conn: Any = None
         self._last_purge = 0.0
-        self._init_schema()
+        try:
+            self._init_schema()
+        except Exception as exc:
+            if not self._use_postgres:
+                raise
+            print(f"[ArcMail] PostgreSQL unavailable ({exc}); falling back to SQLite.", file=sys.stderr)
+            self._use_postgres = False
+            self._pg_fallback = True
+            self._pg_conn = None
+            self._init_schema()
 
     @property
     def backend_name(self) -> str:
-        return "postgres" if self._use_postgres else "sqlite"
+        if self._use_postgres:
+            return "postgres"
+        return "sqlite (postgres-fallback)" if self._pg_fallback else "sqlite"
+
+    def _connect_postgres(self) -> Any:
+        import psycopg
+        from psycopg.rows import dict_row
+
+        kwargs: Dict[str, Any] = {
+            "autocommit": True,
+            "row_factory": dict_row,
+            "connect_timeout": 5,
+            "prepare_threshold": None,
+        }
+        try:
+            parsed = urlparse(self._database_url)
+            if parsed.hostname:
+                port = parsed.port or 5432
+                addrs = socket.getaddrinfo(parsed.hostname, port, socket.AF_INET, socket.SOCK_STREAM)
+                if addrs:
+                    kwargs["hostaddr"] = addrs[0][4][0]
+        except Exception:
+            pass
+        return psycopg.connect(self._database_url, **kwargs)
 
     def _get_conn(self) -> Any:
         if self._use_postgres:
-            import psycopg
-            from psycopg.rows import dict_row
-
             if self._pg_conn is None or getattr(self._pg_conn, "closed", True):
-                self._pg_conn = psycopg.connect(
-                    self._database_url,
-                    autocommit=True,
-                    row_factory=dict_row,
-                )
+                self._pg_conn = self._connect_postgres()
             return self._pg_conn
 
         if self._sqlite_conn is None:

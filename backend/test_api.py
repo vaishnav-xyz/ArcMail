@@ -202,6 +202,18 @@ def run_expiry_storage_tests():
         finally:
             store.close()
 
+        fallback_db = os.path.join(tmpdir, "fallback.db")
+        bad_pg = MailboxStore(
+            db_path=fallback_db,
+            database_url="postgresql://user:pass@127.0.0.1:59999/nonexistent",
+        )
+        try:
+            assert bad_pg.backend_name == "sqlite (postgres-fallback)"
+            created = bad_pg.create_mailbox("fb@mail.vaishnav.fun", "fb", "mail.vaishnav.fun")
+            assert created["email"] == "fb@mail.vaishnav.fun"
+        finally:
+            bad_pg.close()
+
 
 async def run_all_tests():
     run_expiry_storage_tests()
