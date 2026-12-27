@@ -1,8 +1,10 @@
+import asyncio
 import base64
 import hashlib
 import hmac
 import os
 import secrets
+import socket
 import time
 from collections import defaultdict, deque
 from pathlib import Path
@@ -17,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 
 from backend.models import (
     EmailGenerateRequest,
+    EmailForwardRequest,
     EmailGenerateResponse,
     EmailInboundRequest,
     EmailMessageDetailResponse,
@@ -73,7 +76,9 @@ def _api_error(code: str, message: str, status: int, details: Optional[dict] = N
 @app.middleware("http")
 async def rate_limit_middleware(request: Request, call_next):
     path = request.url.path
-    if path.startswith("/api/v1") and not path.endswith("/health") and path != "/api/v1/email/inbound":
+    if path.startswith("/api/v1") and not path.endswith("/health") and path not in {
+        "/api/v1/email/inbound", "/api/v1/email/forwardemail"
+    }:
         forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
         client_ip = forwarded or (request.client.host if request.client else "127.0.0.1")
         now = time.time()
@@ -219,6 +224,48 @@ async def _fetch_resend_received_email(email_id: str, api_key: str) -> Optional[
     except Exception:
         pass
     return None
+
+
+async def _forwardemail_source(address: str) -> bool:
+    loop = asyncio.get_running_loop()
+    for host in ("mx1.forwardemail.net", "mx2.forwardemail.net"):
+        try:
+            records = await loop.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+        except OSError:
+            continue
+        if any(address == record[4][0] for record in records):
+            return True
+    return False
+
+
+@app.post("/api/v1/email/forwardemail")
+async def receive_forwardemail(request: Request):
+    # Only trust the edge-set source header on Vercel.
+    source = request.headers.get("x-vercel-forwarded-for", "").strip()
+    if os.getenv("VERCEL") != "1" or not source or not await _forwardemail_source(source):
+        return _api_error("UNAUTHORIZED_WEBHOOK", "Unverified mail server.", 401)
+    try:
+        payload = await request.json()
+        if isinstance(payload, dict) and payload.get("html") is False:
+            payload["html"] = None
+        body = EmailForwardRequest.model_validate(payload)
+    except ValueError:
+        return _api_error("INVALID_INBOUND", "Invalid Forward Email payload.", 400)
+    # Use SMTP recipients, never the display To header (Bcc and aliases).
+    recipients = body.recipients or [body.session.get("recipient")]
+    addresses = dict.fromkeys(
+        addr.strip().lower() for addr in recipients
+        if isinstance(addr, str) and email_service.validate_email(addr.strip())
+        and email_service.is_custom_domain_address(addr)
+    )
+    if not addresses:
+        return _api_error("INVALID_INBOUND", "No local recipients.", 400)
+    for addr in addresses:
+        email_service.ingest_inbound_email(
+            to_addr=addr, from_email=body.sender_address(), subject=body.subject,
+            text=body.text, html_body=body.html or None,
+        )
+    return {"success": True, "delivered": len(addresses)}
 
 
 @app.post("/api/v1/email/inbound")

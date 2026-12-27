@@ -25,6 +25,23 @@ class EmailGenerateRequest(BaseModel):
     )
 
 
+class EmailForwardRequest(BaseModel):
+    recipients: list[str] = Field(default_factory=list)
+    session: dict = Field(default_factory=dict)
+    sender: dict | str | None = Field(default=None, alias="from")
+    subject: Optional[str] = None
+    text: Optional[str] = None
+    html: Optional[str] = None
+
+    def sender_address(self) -> Optional[str]:
+        if isinstance(self.sender, str):
+            return self.sender
+        if isinstance(self.sender, dict) and isinstance(self.sender.get("text"), str):
+            return self.sender["text"]
+        sender = self.session.get("sender")
+        return sender if isinstance(sender, str) else None
+
+
 class EmailInboundRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="ignore")
 
