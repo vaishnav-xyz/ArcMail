@@ -40,6 +40,11 @@ class MailboxStore:
             raw_url = "postgresql://" + raw_url[len("postgres://") :]
         self._database_url = raw_url
         self._use_postgres = raw_url.startswith("postgresql://")
+        # A Vercel instance must never acknowledge delivery to a private
+        # temporary database when production is configured for shared storage.
+        require_postgres = os.getenv("VERCEL") == "1" and database_url is None and bool(raw_url)
+        if require_postgres and not self._use_postgres:
+            raise ValueError("DATABASE_URL must be a PostgreSQL connection URL")
         self._pg_fallback = False
         self._sqlite_path = db_path or _default_sqlite_path()
         self._sqlite_conn: Optional[sqlite3.Connection] = None
@@ -48,7 +53,7 @@ class MailboxStore:
         try:
             self._init_schema()
         except Exception as exc:
-            if not self._use_postgres:
+            if not self._use_postgres or require_postgres:
                 raise
             print(f"[ArcMail] PostgreSQL unavailable ({exc}); falling back to SQLite.", file=sys.stderr)
             self._use_postgres = False
