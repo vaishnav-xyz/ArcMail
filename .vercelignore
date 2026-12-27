@@ -1,0 +1,10 @@
+frontend/
+cloudflare/
+data/
+*.db
+*.sqlite*
+.env*
+**/__pycache__/
+backend/test_api.py
+.venv/
+venv/

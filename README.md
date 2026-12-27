@@ -106,23 +106,23 @@ Copy [`.env.example`](.env.example) and keep real secrets out of Git (only store
 | `RESEND_API_KEY` | For Resend | — | Full-access Resend key (`re_...`) to fetch inbound email bodies |
 | `RESEND_WEBHOOK_SECRET` | For Resend | — | Svix signing secret (`whsec_...`) from Resend Webhooks |
 | `INBOUND_WEBHOOK_SECRET` | Optional | — | Shared secret / HMAC key for Worker or generic webhooks |
-| `DATABASE_URL` | Optional | SQLite | PostgreSQL URI (use IPv4 / Session Pooler URL on Render) |
+| `DATABASE_URL` | Optional | SQLite | Use pooled PostgreSQL for persistent custom inboxes on Vercel |
 
-## Custom Domain Mail Setup (Resend Inbound Free Tier + Render)
+## Custom Domain Mail Setup (Resend Inbound Free Tier + Vercel)
 
 Use a subdomain such as `mail.vaishnav.fun` so root domain mail (`@vaishnav.fun`) stays untouched.
 
 1. Create a free account at [Resend](https://resend.com) and add `mail.vaishnav.fun` under **Domains** (verify DNS records in Cloudflare).
 2. Enable **Receiving** on `mail.vaishnav.fun` and add its `MX` record under `mail` in Cloudflare DNS.
-3. Generate a **Full access** API key (`RESEND_API_KEY`) and add a Webhook pointing to `https://arcmail-12d0.onrender.com/api/v1/email/inbound` subscribed to **`email.received`** (`RESEND_WEBHOOK_SECRET`).
-4. Set those environment variables on Render and deploy.
+3. Generate a **Full access** API key (`RESEND_API_KEY`) and add a Webhook pointing to `https://arcmail-api.vercel.app/api/v1/email/inbound` subscribed to **`email.received`** (`RESEND_WEBHOOK_SECRET`).
+4. Set those environment variables in Vercel production and redeploy. Inbound delivery stays disabled on Vercel until a webhook secret is configured.
 
 *(Alternative: [`cloudflare/email-worker.js`](cloudflare/email-worker.js) forwards raw MIME email with `INBOUND_WEBHOOK_SECRET` when routing an apex domain directly in Cloudflare Email Routing.)*
 
-## Deployment (Render + Netlify)
+## Deployment (Vercel + Netlify)
 
-1. **Backend on Render**: Connect `vaishnav-xyz/ArcMail` via **New → Blueprint** (`render.yaml`) or **Web Service (Docker)** with health check `/api/v1/health`.
-2. **Frontend on Netlify**: Import `vaishnav-xyz/ArcMail` ([`netlify.toml`](netlify.toml) sets `base = "frontend"`, `command = "npm run build"`, `publish = "dist"`, and proxies `/api/*` to your Render backend).
+1. Import the repository root into Vercel using FastAPI. Keep the root `requirements.txt` in sync with `backend/requirements.txt`. Set `DATABASE_URL` and verify that `/api/v1/health` reports `postgres`. SQLite storage is temporary and local to each function instance.
+2. **Frontend on Netlify**: Import `vaishnav-xyz/ArcMail` ([`netlify.toml`](netlify.toml) sets `base = "frontend"`, `command = "npm run build"`, `publish = "dist"`, and proxies `/api/*` to the Vercel backend).
 
 ## API Overview
 

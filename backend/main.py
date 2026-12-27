@@ -226,6 +226,12 @@ async def receive_inbound_email(request: Request, payload: EmailInboundRequest):
     raw_body = await request.body()
     expected_secret = os.getenv("INBOUND_WEBHOOK_SECRET", "").strip()
     resend_webhook_secret = os.getenv("RESEND_WEBHOOK_SECRET", "").strip()
+    if os.getenv("VERCEL") and not (expected_secret or resend_webhook_secret):
+        return _api_error(
+            code="WEBHOOK_DISABLED",
+            message="Inbound email is not configured.",
+            status=503,
+        )
     is_resend_event = payload.type == "email.received" and isinstance(payload.data, dict)
 
     if resend_webhook_secret and (is_resend_event or request.headers.get("svix-signature") or not expected_secret):
