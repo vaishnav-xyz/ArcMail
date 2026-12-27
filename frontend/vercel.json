@@ -1,0 +1,9 @@
+{
+  "framework": "vite",
+  "rewrites": [
+    { "source": "/api/:path*", "destination": "https://arcmail-api.vercel.app/api/:path*" },
+    { "source": "/inbox/:path*", "destination": "/index.html" },
+    { "source": "/sms/:path*", "destination": "/index.html" },
+    { "source": "/api-docs/:path*", "destination": "/index.html" }
+  ]
+}
